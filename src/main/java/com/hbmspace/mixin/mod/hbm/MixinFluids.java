@@ -23,10 +23,13 @@ public abstract class MixinFluids {
     @Final
     protected static List<FluidType> metaOrder;
 
+    @Shadow
+    private static void registerCalculatedFuel(FluidType type, double base, double combustMult, FT_Combustible.FuelGrade grade) {}
+
     @Unique
     private static FluidType space$createFixed(String name, int color, int p, int f, int r, EnumSymbol symbol, int id) {
         FluidType fluid = new FluidType(name, color, p, f, r, symbol, name.toLowerCase(java.util.Locale.US), 0xFFFFFF, id, null);
-        fluid.customFluid = false; // since otherwise I won't be able to render corresponding textures for tanks
+        fluid.renderWithTint = false; // since otherwise I won't be able to render corresponding textures for tanks
 
         return fluid;
     }
@@ -105,6 +108,7 @@ public abstract class MixinFluids {
         GASEOUS_THORIUM_BROMIDE = space$createFixed("GASEOUS_THORIUM_BROMIDE",           0x7A5542, 0, 0, 0, EnumSymbol.NONE, idCounter++).setTemp(2300).addTraits(GASEOUS, NOCON, NOID, new FT_Rocket(1300, 700_000));
         GASEOUS_HYDROGEN = space$createFixed("GASEOUS_HYDROGEN",     0x4286f4, 3, 4, 0, EnumSymbol.NONE, idCounter++).addTraits(new FT_Flammable(5_000), new FT_Combustible(FT_Combustible.FuelGrade.HIGH, 10_000), GASEOUS, new FT_Rocket(380, 700_000));
         GAS_WATZ = space$createFixed("GAS_WATZ",     0x86653E, 4, 0, 3, EnumSymbol.ACID, idCounter++).setTemp(2500).addTraits(GASEOUS, NOCON, NOID, new FT_Polluting().release(PollutionHandler.PollutionType.POISON, POISON_EXTREME), new FT_Rocket(1200, 700_000));
+        LITHYDRO =				space$createFixed("LITHYDRO",			0xD1CEBE, 0, 0, 0, EnumSymbol.NONE, idCounter++).addTraits(GASEOUS);
         
         metaOrder.add(EARTHAIR);
         metaOrder.add(CCL);
@@ -171,5 +175,42 @@ public abstract class MixinFluids {
         metaOrder.add(GASEOUS_THORIUM_BROMIDE);
         metaOrder.add(GASEOUS_HYDROGEN);
         metaOrder.add(GAS_WATZ);
+        metaOrder.add(LITHYDRO);
+
+        Fluids.HYDROGEN.addTraits(new FT_Heatable().setEff(FT_Heatable.HeatingType.PWR, 1.0D).addStep(300, 1, SUPERHEATED_HYDROGEN, 1));
+        SUPERHEATED_HYDROGEN.addTraits(new FT_Coolable(Fluids.HYDROGEN, 1, 1, 300));
+
+        Fluids.WATZ.addTraits(new FT_Heatable().setEff(FT_Heatable.HeatingType.PWR, 1.0D).addStep(300, 1, GAS_WATZ, 1), new FT_PWRModerator(1.40D));
+        GAS_WATZ.addTraits(new FT_Coolable(Fluids.WATZ, 1, 1, 300));
+
+        Fluids.WASTEFLUID.addTraits(new FT_Heatable().setEff(FT_Heatable.HeatingType.PWR, 1.0D).addStep(300, 1, Fluids.WASTEGAS, 1), new FT_PWRModerator(1.20D));
+        Fluids.WASTEGAS.addTraits(new FT_Coolable(Fluids.WATZ, 1, 1, 300));
+
+        URANIUM_BROMIDE.addTraits(new FT_Heatable().setEff(FT_Heatable.HeatingType.PWR, 1.0D).addStep(300, 1, GASEOUS_URANIUM_BROMIDE, 1), new FT_PWRModerator(1.75D));
+        GASEOUS_URANIUM_BROMIDE.addTraits(new FT_Coolable(URANIUM_BROMIDE, 1, 1, 300));
+
+
+        THORIUM_BROMIDE.addTraits(new FT_Heatable().setEff(FT_Heatable.HeatingType.PWR, 1.0D).addStep(300, 1, GASEOUS_THORIUM_BROMIDE, 1), new FT_PWRModerator(1.50D));
+        GASEOUS_THORIUM_BROMIDE.addTraits(new FT_Coolable(THORIUM_BROMIDE, 1, 1, 300));
+
+        Fluids.HEAVYWATER.addTraits(new FT_Heatable().setEff(FT_Heatable.HeatingType.PWR, 1.0D).addStep(300, 1, Fluids.HEAVYWATER_HOT, 1), new FT_PWRModerator(1.25D));
+        Fluids.HEAVYWATER_HOT.addTraits(new FT_Coolable(Fluids.HEAVYWATER, 1, 1, 300).setEff(FT_Coolable.CoolingType.HEATEXCHANGER, 1.0D));
+
+        Fluids.SODIUM_HOT.addTraits(new FT_Coolable(Fluids.SODIUM, 1, 1, 400).setEff(FT_Coolable.CoolingType.HEATEXCHANGER, 1.0D));
+
+        Fluids.THORIUM_SALT.addTraits(new FT_Heatable().setEff(FT_Heatable.HeatingType.PWR, 1.0D).addStep(400, 1, Fluids.THORIUM_SALT_HOT, 1), new FT_PWRModerator(2.5D));
+        Fluids.THORIUM_SALT_HOT.addTraits(new FT_Coolable(Fluids.THORIUM_SALT_DEPLETED, 1, 1, 400).setEff(FT_Coolable.CoolingType.HEATEXCHANGER, 1.0D));
+
+        long baseline = 100_000L; //we do not know
+        double demandHigh = 2.0D; //kerosene and jet fuels
+        double complexityRefinery = 1.1D;
+        double complexityCracking = 1.25D;
+        double flammabilityHigh = 2.0D; //satan's asshole
+
+        registerCalculatedFuel(BLOODGAS, Fluids.KEROSENE.getTrait(FT_Flammable.class).getHeatEnergy() * 0.8, 2.5, FT_Combustible.FuelGrade.AERO); //0.8
+        registerCalculatedFuel(NMASSTETRANOL, Fluids.BALEFIRE.getTrait(FT_Flammable.class).getHeatEnergy() * 1000, 10.5, FT_Combustible.FuelGrade.HIGH); //0.8
+        registerCalculatedFuel(DICYANOACETYLENE, (baseline / 0.15 * flammabilityHigh * demandHigh * complexityRefinery * complexityCracking) + Fluids.UNSATURATEDS.getTrait(FT_Flammable.class).getHeatEnergy(), 0, null);
+
+        registerCalculatedFuel(METHANOL, 375_000D /* diesel / 2 */, 2.5D, FT_Combustible.FuelGrade.HIGH);
     }
 }

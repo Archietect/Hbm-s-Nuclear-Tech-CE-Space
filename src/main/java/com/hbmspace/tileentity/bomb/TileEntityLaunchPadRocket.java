@@ -4,6 +4,7 @@ import com.hbm.api.energymk2.IBatteryItem;
 import com.hbm.api.energymk2.IEnergyReceiverMK2;
 import com.hbm.api.fluid.IFluidStandardReceiver;
 import com.hbm.blocks.BlockDummyable;
+import com.hbm.handler.ClimbableRegistry;
 import com.hbm.handler.CompatHandler;
 import com.hbm.interfaces.IClimbable;
 import com.hbm.interfaces.IControlReceiver;
@@ -114,7 +115,7 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
 
             // Fills, note that the liquid input also takes solid fuel
             power = Library.chargeTEFromItems(inventory, 2, power, maxPower);
-            for(FluidTankNTM tank : tanks) tank.loadTank(3, 4, inventory);
+            for(FluidTankNTM tank : tanks) if(tank.getTankType() != Fluids.NONE) tank.loadTank(3, 4, inventory);
             if(!inventory.getStackInSlot(3).isEmpty() && inventory.getStackInSlot(3).getItem() == ModItems.rocket_fuel && solidFuel.level < solidFuel.max) {
                 decrStackSize(3, 1);
                 solidFuel.level += 250;
@@ -123,7 +124,7 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
 
             rocket = ItemCustomRocket.get(inventory.getStackInSlot(0));
             if(rocket != null) {
-                int newHeight = MathHelper.floor(rocket.getHeight() - rocket.capsule.height + 1);
+                int newHeight = MathHelper.floor(rocket.getHeight() - RocketStruct.getPartHeight(rocket.capsule) + 1);
                 if(newHeight <= 8) newHeight = 0;
 
                 if(newHeight != height) {
@@ -224,6 +225,7 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
                     }
 
                     height = newHeight;
+                    refreshLadder();
                 }
             }
 
@@ -301,7 +303,7 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
         }
 
         SolarSystem.Body target = ItemVOTVdrive.getDestination(inventory.getStackInSlot(1)).body;
-        if(target == SolarSystem.Body.ORBIT && rocket.capsule.part != ModItemsSpace.rp_capsule_20 && rocket.capsule.part != ModItemsSpace.rp_station_core_20)
+        if(target == SolarSystem.Body.ORBIT && rocket.capsule != ModItemsSpace.rp_capsule_20 && rocket.capsule != ModItemsSpace.rp_station_core_20)
             return false;
 
         ItemVOTVdrive.Target from = CelestialBody.getTarget(world, pos.getX(), pos.getZ());
@@ -309,8 +311,8 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
 
         RocketStruct rocket = ItemCustomRocket.get(inventory.getStackInSlot(0));
 
-        if(!to.isValid && rocket.capsule.part != ModItemsSpace.rp_station_core_20) return false;
-        if(to.isValid && rocket.capsule.part == ModItemsSpace.rp_station_core_20) return false;
+        if(!to.isValid && rocket.capsule != ModItemsSpace.rp_station_core_20) return false;
+        if(to.isValid && rocket.capsule == ModItemsSpace.rp_station_core_20) return false;
 
         // Check if the stage can make the journey
         return rocket.hasSufficientFuel(from.body, to.body, from.inOrbit, to.inOrbit);
@@ -415,7 +417,7 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
         }
 
         SolarSystem.Body target = ItemVOTVdrive.getDestination(drive).body;
-        if(target == SolarSystem.Body.ORBIT && rocket.capsule.part != ModItemsSpace.rp_capsule_20 && rocket.capsule.part != ModItemsSpace.rp_station_core_20) {
+        if(target == SolarSystem.Body.ORBIT && rocket.capsule != ModItemsSpace.rp_capsule_20 && rocket.capsule != ModItemsSpace.rp_station_core_20) {
             issues.add(TextFormatting.RED + "Satellite target must be a planet");
             return true;
         }
@@ -424,11 +426,11 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
     }
 
     public static void findTravelIssues(List<String> issues, RocketStruct rocket, ItemVOTVdrive.Target from, ItemVOTVdrive.Target to) {
-        if(to.inOrbit && !to.isValid && rocket.capsule.part != ModItemsSpace.rp_station_core_20) {
+        if(to.inOrbit && !to.isValid && rocket.capsule != ModItemsSpace.rp_station_core_20) {
             issues.add(TextFormatting.RED + "Station not yet launched");
         }
 
-        if(to.inOrbit && to.isValid && rocket.capsule.part == ModItemsSpace.rp_station_core_20) {
+        if(to.inOrbit && to.isValid && rocket.capsule == ModItemsSpace.rp_station_core_20) {
             issues.add(TextFormatting.RED + "Station already launched");
         }
 
@@ -502,8 +504,12 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
         solidFuel.level = buf.readInt();
         solidFuel.max = buf.readInt();
 
-        height = buf.readInt();
+        int newHeight = buf.readInt();
+        boolean heightChanged = newHeight != height;
+        height = newHeight;
         canSeeSky = buf.readBoolean();
+
+        if(heightChanged) refreshLadder();
 
         if(buf.readBoolean()) {
             rocket = RocketStruct.readFromByteBuffer(buf);
@@ -522,6 +528,11 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
         nbt.setInteger("height", height);
         nbt.setBoolean("sky", canSeeSky);
         for(int i = 0; i < tanks.length; i++) tanks[i].writeToNBT(nbt, "t" + i);
+        if (rocket != null) {
+            NBTTagCompound rocketTag = new NBTTagCompound();
+            rocket.writeToNBT(rocketTag);
+            nbt.setTag("rocket", rocketTag);
+        }
         return super.writeToNBT(nbt);
     }
 
@@ -534,15 +545,17 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
         height = nbt.getInteger("height");
         canSeeSky = nbt.getBoolean("sky");
         for(int i = 0; i < tanks.length; i++) tanks[i].readFromNBT(nbt, "t" + i);
+        if (nbt.hasKey("rocket")) {
+            rocket = RocketStruct.readFromNBT(nbt.getCompoundTag("rocket"));
+        } else {
+            rocket = null;
+        }
     }
 
     @Override
     public boolean hasPermission(EntityPlayer player) {
         return this.isUseableByPlayer(player);
     }
-
-    @Override
-    public void receiveControl(NBTTagCompound data) { }
 
     @Override
     public void receiveControl(EntityPlayerMP player, NBTTagCompound data) {
@@ -740,28 +753,56 @@ public class TileEntityLaunchPadRocket extends TileEntityMachineBase implements 
         return 65536.0D;
     }
 
-    private AxisAlignedBB ladderAABB = null;
+    private AxisAlignedBB sideLadderAABB = null;
+    private AxisAlignedBB mainLadderAABB = null;
+    private int ladderCacheHeight = -1;
 
-    private AxisAlignedBB getLadderAABB(){
-        if (ladderAABB == null){
-            ForgeDirection dir = ForgeDirection.getOrientation(this.getBlockMetadata() - BlockDummyable.offset);
-            ForgeDirection rot = dir.getRotation(ForgeDirection.UP);
-            ladderAABB = new AxisAlignedBB(pos.getX() + 0.25, pos.getY(), pos.getZ() + 0.25, pos.getX() + 0.75, pos.getY() + 3, pos.getZ() + 0.75).offset(-rot.offsetX * 6.5 - dir.offsetX * 5, 0, -rot.offsetZ * 6.5 - dir.offsetZ * 5);
-            if(height >= 8) {
-                ladderAABB.union(new AxisAlignedBB(pos.getX() + 0.25, pos.getY() + 3, pos.getZ() + 0.25, pos.getX() + 0.75, pos.getY() + 3 + height, pos.getZ() + 0.75).offset(-rot.offsetX * 2.5 - dir.offsetX * 5, 0, -rot.offsetZ * 2.5 - dir.offsetZ * 5));
-            }
-        }
-        return ladderAABB;
+    private void computeLadderAABBs() {
+        if(sideLadderAABB != null && ladderCacheHeight == height) return;
+
+        ForgeDirection dir = ForgeDirection.getOrientation(this.getBlockMetadata() - BlockDummyable.offset);
+        ForgeDirection rot = dir.getRotation(ForgeDirection.UP);
+
+        sideLadderAABB = new AxisAlignedBB(pos.getX() + 0.25, pos.getY(), pos.getZ() + 0.25, pos.getX() + 0.75, pos.getY() + 3, pos.getZ() + 0.75).offset(-rot.offsetX * 6.5 - dir.offsetX * 5, 0, -rot.offsetZ * 6.5 - dir.offsetZ * 5);
+        mainLadderAABB = height >= 8 ? new AxisAlignedBB(pos.getX() + 0.25, pos.getY() + 3, pos.getZ() + 0.25, pos.getX() + 0.75, pos.getY() + 3 + height, pos.getZ() + 0.75).offset(-rot.offsetX * 2.5 - dir.offsetX * 5, 0, -rot.offsetZ * 2.5 - dir.offsetZ * 5) : null;
+        ladderCacheHeight = height;
+    }
+
+    private void refreshLadder() {
+        computeLadderAABBs();
+        if(world != null) ClimbableRegistry.refresh(this);
     }
 
     @Override
     public boolean isEntityInClimbAABB(@NotNull EntityLivingBase entity) {
-        return entity.getEntityBoundingBox().intersects(getLadderAABB());
+        computeLadderAABBs();
+        AxisAlignedBB box = entity.getEntityBoundingBox();
+        if(box.intersects(sideLadderAABB)) return true;
+        return mainLadderAABB != null && box.intersects(mainLadderAABB);
     }
 
     @Override
     public @Nullable AxisAlignedBB getClimbAABBForIndexing() {
-        return getLadderAABB();
+        computeLadderAABBs();
+        return mainLadderAABB != null ? sideLadderAABB.union(mainLadderAABB) : sideLadderAABB;
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        registerClimbable();
+    }
+
+    @Override
+    public void invalidate() {
+        super.invalidate();
+        unregisterClimbable();
+    }
+
+    @Override
+    public void onChunkUnload() {
+        unregisterClimbable();
+        super.onChunkUnload();
     }
 
 }

@@ -1,5 +1,6 @@
 package com.hbmspace.dim.duna;
 
+import com.hbm.util.BobMathUtil;
 import com.hbmspace.blocks.ModBlocksSpace;
 import com.hbmspace.config.SpaceConfig;
 import com.hbmspace.dim.WorldChunkManagerCelestial;
@@ -10,7 +11,7 @@ import com.hbmspace.dim.duna.GenLayerDuna.GenLayerDiversifyDuna;
 import com.hbmspace.dim.duna.GenLayerDuna.GenLayerDunaBiomes;
 import com.hbmspace.dim.duna.GenLayerDuna.GenLayerDunaLowlands;
 
-import com.hbm.util.ParticleUtil;
+import com.hbmspace.util.ParticleUtilSpace;
 import com.hbm.util.Vec3dUtil;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.block.Block;
@@ -22,6 +23,8 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.DimensionType;
 import net.minecraft.world.gen.IChunkGenerator;
 import net.minecraft.world.gen.layer.*;
+import net.minecraftforge.client.event.EntityViewRenderEvent;
+import org.jetbrains.annotations.NotNull;
 
 public class WorldProviderDuna extends WorldProviderCelestial {
 
@@ -31,52 +34,55 @@ public class WorldProviderDuna extends WorldProviderCelestial {
 	}
 	
 	@Override
-	public IChunkGenerator createChunkGenerator() {
+	public @NotNull IChunkGenerator createChunkGenerator() {
 		return new ChunkProviderDuna(this.world, this.getSeed(), false);
 	}
 
 
 	private int dustStormTimer = 0;
 	private float dustStormIntensity = 1;
+    private float dustStormSmoothed = 0;
 
 	@Override
 	public void updateWeather() {
 		super.updateWeather();
 
+        dustStormSmoothed = (float) BobMathUtil.lerp(0.008, dustStormSmoothed, dustStormIntensity);
+
 		if(!world.isRemote) {
 			if(dustStormTimer <= 0) {
-				if(dustStormIntensity >= 0.5F) {
+                if(dustStormIntensity >= 0.05F) {
 					dustStormIntensity = 0;
 					dustStormTimer = world.rand.nextInt(168000) + 12000;
 				} else {
-					dustStormIntensity = world.rand.nextFloat() * 0.5F + 0.5F;
+                    dustStormIntensity = world.rand.nextFloat() * 0.75F + 0.25F;
 					dustStormTimer = world.rand.nextInt(12000) + 12000;
 				}
 			}
 
 			dustStormTimer--;
 		} else {
-			if(dustStormIntensity >= 0.5F) {
+			if(dustStormSmoothed >= 0.05F && world.rand.nextFloat() < dustStormSmoothed) {
 				Entity viewEntity = Minecraft.getMinecraft().getRenderViewEntity();
 				Vec3d vec = new Vec3d(20, 0, 50);
 				vec = Vec3dUtil.rotateRoll(vec, (float)(world.rand.nextDouble() * Math.PI * 10));
 				vec = vec.rotateYaw((float)(world.rand.nextDouble() * Math.PI * 2 * 5));
-				ParticleUtil.spawnDustFlame(world, viewEntity.posX + vec.x, viewEntity.posY, viewEntity.posZ + vec.z, -4, 0, 0);
+				ParticleUtilSpace.spawnDustFlame(world, viewEntity.posX + vec.x, viewEntity.posY, viewEntity.posZ + vec.z, -4, 0, 0);
 			}
 		}
 	}
 
 	@Override
-	public float fogDensity() {
-		if(dustStormIntensity >= 0.5F)
-			return dustStormIntensity * dustStormIntensity * 0.05F;
+	public float fogDensity(EntityViewRenderEvent.FogDensity event) {
+        if(dustStormSmoothed >= 0.25F)
+            return dustStormSmoothed * dustStormSmoothed * 0.075F;
 
-		return super.fogDensity();
+		return super.fogDensity(event);
 	}
 
 	@Override
 	public boolean isDaytime() {
-		if(dustStormIntensity >= 0.5F) return false;
+        if(dustStormIntensity >= 0.2F) return false;
 		return super.isDaytime();
 	}
 
@@ -110,6 +116,7 @@ public class WorldProviderDuna extends WorldProviderCelestial {
 	public void resetRainAndThunder() {
 		super.resetRainAndThunder();
 		dustStormIntensity = 0;
+        dustStormSmoothed = 0;
 		dustStormTimer = world.rand.nextInt(168000) + 12000;
 	}
 
@@ -158,15 +165,15 @@ public class WorldProviderDuna extends WorldProviderCelestial {
 		GenLayer genlayerVoronoiZoom = new GenLayerVoronoiZoom(10L, biomes);
 
 		GenLayer genlayerRiverZoom = new GenLayerZoom(1000L, biomes);
-		GenLayer genlayerRiver = new GenLayerRiver(1004L, genlayerRiverZoom); // Your custom river layer
-		genlayerRiver = new GenLayerZoom(105L, genlayerRiver);
+		// GenLayer genlayerRiver = new GenLayerRiver(1004L, genlayerRiverZoom); // Your custom river layer
+		// genlayerRiver = new GenLayerZoom(105L, genlayerRiver);
 
-		GenLayer genlayerRiverMix = new GenLayerRiverMix(100L, biomes, genlayerRiver);
+		// GenLayer genlayerRiverMix = new GenLayerRiverMix(100L, biomes, genlayerRiver);
 
-		return new BiomeGenLayers(genlayerRiverMix, genlayerVoronoiZoom, seed);
+		return new BiomeGenLayers(genlayerRiverZoom, genlayerVoronoiZoom, seed);
 	}
 
 	@Override
-	public DimensionType getDimensionType(){return DimensionType.getById(SpaceConfig.dunaDimension);}
+	public @NotNull DimensionType getDimensionType(){return DimensionType.getById(SpaceConfig.dunaDimension);}
 
 }

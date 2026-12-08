@@ -2,6 +2,7 @@ package com.hbmspace.items;
 
 import com.hbm.blocks.ICustomBlockItem;
 import com.hbm.config.VersatileConfig;
+import com.hbm.inventory.fluid.Fluids;
 import com.hbm.items.ItemEnums;
 import com.hbm.items.ModItems;
 import com.hbm.items.armor.ItemModInsert;
@@ -10,6 +11,7 @@ import com.hbm.items.weapon.ItemMissile;
 import com.hbm.main.MainRegistry;
 import com.hbmspace.blocks.ModBlocksSpace;
 import com.hbmspace.dim.SolarSystem;
+import com.hbmspace.enums.EnumAddonRBMKRodTypes;
 import com.hbmspace.items.armor.ItemModFlippers;
 import com.hbmspace.items.armor.ItemModHeavyBoots;
 import com.hbmspace.items.armor.ItemModOxy;
@@ -19,10 +21,7 @@ import com.hbmspace.items.food.ItemEnergySpace;
 import com.hbmspace.items.food.ItemLemonSpace;
 import com.hbmspace.items.food.ItemPillSpace;
 import com.hbmspace.items.food.ModItemSeedFood;
-import com.hbmspace.items.machine.ItemRBMKPelletSpace;
-import com.hbmspace.items.machine.ItemRBMKRodSpace;
-import com.hbmspace.items.machine.ItemRTGPelletSpace;
-import com.hbmspace.items.machine.ItemSatelliteSpace;
+import com.hbmspace.items.machine.*;
 import com.hbmspace.items.special.ItemConsumableSpace;
 import com.hbmspace.items.special.ItemMineralOre;
 import com.hbmspace.items.special.ItemModRecordSpace;
@@ -56,6 +55,7 @@ public class ModItemsSpace {
     public static final Item hard_drive = new ItemBakedSpace("hard_drive", "votv_e").setMaxStackSize(64).setCreativeTab(MainRegistry.partsTab);
     public static final ItemEnumMultiSpace<SolarSystem.Body> full_drive = new ItemVOTVdrive("hard_drive_full").setCreativeTab(MainRegistry.controlTab);
     public static final Item circuit = new ItemEnumMultiSpace<>("circuit", ItemEnumsSpace.EnumCircuitType.VALUES, true, true).setCreativeTab(MainRegistry.partsTab);
+    public static final Item item_expensive = new ItemEnumMultiSpace<>("item_expensive", ItemEnumsSpace.EnumExpensiveType.VALUES, true, true).setCreativeTab(MainRegistry.partsTab);
     public static final Item transporter_linker = new ItemTransporterLinker("transporter_linker").setMaxStackSize(1).setCreativeTab(MainRegistry.controlTab);
     public static final Item rp_fuselage_20_12 = new ItemCustomMissilePart("rp_f_20_12").makeFuselage(ItemMissile.FuelType.ANY, 64000F, 4000, ItemMissile.PartSize.SIZE_20, ItemMissile.PartSize.SIZE_20);
     public static final Item rp_fuselage_20_6 = new ItemCustomMissilePart("rp_f_20_6").makeFuselage(ItemMissile.FuelType.ANY, 32000F, 2100, ItemMissile.PartSize.SIZE_20, ItemMissile.PartSize.SIZE_20);
@@ -112,8 +112,8 @@ public class ModItemsSpace {
     public static final Item sat_dyson_relay = new ItemSatelliteSpace(32_000, "sat_dyson_relay").setMaxStackSize(1).setCreativeTab(MainRegistry.missileTab);
     public static final Item sat_war = new ItemSatelliteSpace(128_000, "sat_war").setMaxStackSize(1).setCreativeTab(MainRegistry.missileTab);
     public static final Item scuttertail = new ItemBakedSpace("scuttertail").setCreativeTab(MainRegistry.partsTab);
-    public static final Item leaf_rubber = new ItemBakedSpace("rubber_leaves").setCreativeTab(MainRegistry.partsTab);
-    public static final Item leaf_pet = new ItemBakedSpace("pet_leaves").setCreativeTab(MainRegistry.partsTab);
+    public static final Item leaf_rubber = new ItemBakedSpace("rubber_leaf", "rubber_leaves").setCreativeTab(MainRegistry.partsTab);
+    public static final Item leaf_pet = new ItemBakedSpace("pet_leaf", "pet_leaves").setCreativeTab(MainRegistry.partsTab);
     public static final Item powder_rubber = new ItemBakedSpace("powder_rubber").setCreativeTab(MainRegistry.partsTab);
     public static final Item powder_pvc = new ItemBakedSpace("powder_pvc").setCreativeTab(MainRegistry.partsTab);
     public static final Item ingot_nickel = new ItemBakedSpace("ingot_nickel").setCreativeTab(MainRegistry.partsTab);
@@ -215,6 +215,7 @@ public class ModItemsSpace {
     public static final Item heavy_boots = new ItemModHeavyBoots("heavy_boots");
 
     public static final Item coin_airliner = new ItemCustomLoreSpace("coin_airliner").setRarity(EnumRarity.UNCOMMON).setCreativeTab(MainRegistry.consumableTab);
+    public static final Item oxy_pinwheel = new ItemInfiniteFluidSpace(Fluids.OXYGEN, 1, "oxy_pinwheel").setCreativeTab(MainRegistry.partsTab);
 
     // TODO hazard registry
     public static final ItemRBMKPelletSpace rbmk_pellet_lecm = new ItemRBMKPelletSpace("Low Enriched Curium-245", "rbmk_pellet_lecm");
@@ -228,29 +229,27 @@ public class ModItemsSpace {
 				.setFunction(ItemRBMKRod.EnumBurnFunc.LINEAR)
 				.setHeat(2D)
 				.setMeltingPoint(2993);
-    // TODO: somehow implement slow_linear function and cf_slope depletion function
-    // for now I'll leave it as it is
     public static final ItemRBMKRodSpace rbmk_fuel_lecm = (ItemRBMKRodSpace) new ItemRBMKRodSpace(rbmk_pellet_lecm, "rbmk_fuel_lecm")
 				.setYield(30000000D)
 				.setStats(20, 5)
-				.setFunction(ItemRBMKRod.EnumBurnFunc.LINEAR)
-				.setDepletionFunction(ItemRBMKRod.EnumDepleteFunc.RAISING_SLOPE)
+				.setFunction(EnumAddonRBMKRodTypes.SLOW_LINEAR)
+				.setDepletionFunction(EnumAddonRBMKRodTypes.CF_SLOPE)
 				.setHeat(1.25D)
 				.setMeltingPoint(1340)
 				.setDiffusion(0.4D);
     public static final ItemRBMKRodSpace rbmk_fuel_mecm = (ItemRBMKRodSpace) new ItemRBMKRodSpace(rbmk_pellet_mecm, "rbmk_fuel_mecm")
 				.setYield(27000000D)
 				.setStats(30, 10)
-				.setFunction(ItemRBMKRod.EnumBurnFunc.LINEAR)
-				.setDepletionFunction(ItemRBMKRod.EnumDepleteFunc.RAISING_SLOPE)
+				.setFunction(EnumAddonRBMKRodTypes.SLOW_LINEAR)
+				.setDepletionFunction(EnumAddonRBMKRodTypes.CF_SLOPE)
 				.setHeat(1.25D)
 				.setMeltingPoint(1720)
 				.setDiffusion(0.3D);
     public static final ItemRBMKRodSpace rbmk_fuel_hecm = (ItemRBMKRodSpace) new ItemRBMKRodSpace(rbmk_pellet_hecm, "rbmk_fuel_hecm")
 				.setYield(24000000D)
 				.setStats(60, 25)
-				.setFunction(ItemRBMKRod.EnumBurnFunc.LINEAR)
-				.setDepletionFunction(ItemRBMKRod.EnumDepleteFunc.RAISING_SLOPE)
+				.setFunction(EnumAddonRBMKRodTypes.SLOW_LINEAR)
+				.setDepletionFunction(EnumAddonRBMKRodTypes.CF_SLOPE)
 				.setHeat(1.3D)
 				.setMeltingPoint(1880)
 				.setDiffusion(0.3D);
@@ -284,11 +283,11 @@ public class ModItemsSpace {
     }
 
     public static void swapStackSizes(RegistryEvent.Register<Item> event){
-        var filteredSet = ModItems.ALL_ITEMS.stream().filter( o -> o instanceof ItemMissile).collect(Collectors.toSet());
-
-        for(Item itemMissile : filteredSet){
-           itemMissile.setMaxStackSize(64);
-           event.getRegistry().register(itemMissile);
+        for(Item item : ModItems.ALL_ITEMS){
+            if(item instanceof ItemMissile) {
+                item.setMaxStackSize(64);
+                if(!event.getRegistry().containsValue(item)) event.getRegistry().register(item);
+            }
         }
 
     }

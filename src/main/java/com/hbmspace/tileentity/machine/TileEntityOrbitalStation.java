@@ -187,7 +187,7 @@ public class TileEntityOrbitalStation extends TileEntityOrbStation implements IF
             if(!rocket.stages.isEmpty()) {
                 itemsToStuff.push(ItemCustomRocket.build(docked.getRocket(), true));
             } else {
-                itemsToStuff.push(new ItemStack(rocket.capsule.part));
+                itemsToStuff.push(new ItemStack(rocket.capsule));
             }
 
             if(docked.navDrive != null) itemsToStuff.push(docked.navDrive.copy());
@@ -276,7 +276,10 @@ public class TileEntityOrbitalStation extends TileEntityOrbStation implements IF
     public void serialize(ByteBuf buf) {
         super.serialize(buf);
 
-        if(isCore()) station.serialize(buf);
+        if(isCore()) {
+            if(station == null) station = OrbitalStation.getStationFromPosition(pos.getX(), pos.getZ());
+            station.serialize(buf);
+        }
 
         buf.writeBoolean(hasDocked);
         buf.writeBoolean(hasRider);

@@ -1,6 +1,7 @@
 package com.hbmspace.dim.moho;
 
 import com.hbm.blocks.ModBlocks;
+import com.hbm.config.CompatibilityConfig;
 import com.hbm.config.WorldConfig;
 import com.hbm.world.gen.nbt.NBTStructure;
 import com.hbmspace.blocks.ModBlocksSpace;
@@ -25,7 +26,7 @@ import java.util.Random;
 public class WorldGeneratorMoho implements IWorldGenerator {
 
     public WorldGeneratorMoho() {
-        /*NBTStructure.registerStructure(com.hbm.config.SpaceConfig.mohoDimension, new SpawnCondition("moho_base") {{
+        /*NBTStructure.registerStructure(SpaceConfig.mohoDimension, new SpawnCondition("moho_base") {{
             spawnWeight = 4;
             minHeight = 63 - 11;
             maxHeight = 63;
@@ -81,7 +82,7 @@ public class WorldGeneratorMoho implements IWorldGenerator {
         WorldGeneratorCelestial.generateOre(world, rand, i, j, WorldConfigSpace.mineralSpawn, 10, 12, 32, ModBlocksSpace.ore_mineral.getStateFromMeta(meta), stone);
 
         WorldGeneratorCelestial.generateOre(world, rand, i, j, 14, 12, 5, 30, ModBlocksSpace.ore_glowstone.getStateFromMeta(meta), stone);
-        WorldGeneratorCelestial.generateOre(world, rand, i, j, WorldConfig.netherPhosphorusSpawn, 6, 8, 64, ModBlocksSpace.ore_fire.getStateFromMeta(meta), stone);
+        WorldGeneratorCelestial.generateOre(world, rand, i, j, WorldConfig.convertToInt(CompatibilityConfig.netherPhosphorusSpawn.get(-1)), 6, 8, 64, ModBlocksSpace.ore_fire.getStateFromMeta(meta), stone);
         WorldGeneratorCelestial.generateOre(world, rand, i, j, 8, 4, 0, 24, ModBlocksSpace.ore_australium.getStateFromMeta(meta), stone);
 
         WorldGeneratorCelestial.generateOre(world, rand, i, j, 1, 12, 8, 32, ModBlocksSpace.ore_shale.getStateFromMeta(meta), stone);
@@ -89,11 +90,11 @@ public class WorldGeneratorMoho implements IWorldGenerator {
         WorldGeneratorCelestial.generateOre(world, rand, i, j, 10, 32, 0, 128, ModBlocks.basalt.getDefaultState(), stone);
 		
 		// More basalt ores!
-		//WorldGeneratorCelestial.generateOre(world, rand, i, j, 16, 6, 16, 64, ModBlocksSpace.ore_basalt, 0, ModBlocksSpace.basalt);
-		//WorldGeneratorCelestial.generateOre(world, rand, i, j, 12, 8, 8, 32, ModBlocksSpace.ore_basalt, 1, ModBlocksSpace.basalt);
-		//WorldGeneratorCelestial.generateOre(world, rand, i, j, 8, 9, 8, 48, ModBlocksSpace.ore_basalt, 2, ModBlocksSpace.basalt);
-		//WorldGeneratorCelestial.generateOre(world, rand, i, j, 2, 4, 0, 24, ModBlocksSpace.ore_basalt, 3, ModBlocksSpace.basalt);
-		//WorldGeneratorCelestial.generateOre(world, rand, i, j, 8, 10, 16, 64, ModBlocksSpace.ore_basalt, 4, ModBlocksSpace.basalt);
+		WorldGeneratorCelestial.generateOre(world, rand, i, j, 16, 6, 16, 64, ModBlocks.basalt_ore.getStateFromMeta(0), ModBlocks.basalt);
+		WorldGeneratorCelestial.generateOre(world, rand, i, j, 12, 8, 8, 32, ModBlocks.basalt_ore.getStateFromMeta(1), ModBlocks.basalt);
+		WorldGeneratorCelestial.generateOre(world, rand, i, j, 8, 9, 8, 48, ModBlocks.basalt_ore.getStateFromMeta(2), ModBlocks.basalt);
+		WorldGeneratorCelestial.generateOre(world, rand, i, j, 2, 4, 0, 24, ModBlocks.basalt_ore.getStateFromMeta(3), ModBlocks.basalt);
+		WorldGeneratorCelestial.generateOre(world, rand, i, j, 8, 10, 16, 64, ModBlocks.basalt_ore.getStateFromMeta(4), ModBlocks.basalt);
 
 		for(int k = 0; k < 2; k++){
 			int x = i + rand.nextInt(16);

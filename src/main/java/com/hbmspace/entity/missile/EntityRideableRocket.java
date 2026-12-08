@@ -25,7 +25,6 @@ import com.hbmspace.items.weapon.ItemCustomRocket;
 import com.hbmspace.lib.HBMSpaceSoundHandler;
 import com.hbmspace.main.SpaceMain;
 import com.hbmspace.packet.toclient.EntityBufPacket;
-import com.hbmspace.render.misc.RocketPart;
 import com.hbmspace.tileentity.machine.TileEntityOrbitalStation;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.block.material.Material;
@@ -35,6 +34,7 @@ import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.init.Blocks;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.datasync.DataParameter;
@@ -54,6 +54,7 @@ import net.minecraftforge.common.DimensionManager;
 import net.minecraftforge.common.ForgeChunkManager;
 import net.minecraftforge.fml.client.FMLClientHandler;
 import net.minecraftforge.fml.common.FMLCommonHandler;
+import net.minecraftforge.fml.common.registry.IEntityAdditionalSpawnData;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.jetbrains.annotations.NotNull;
@@ -214,16 +215,16 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
                     }
                 }
             } else if(!canRide()) {
-                if(rocket.capsule.part instanceof ISatChip && destination.body != SolarSystem.Body.ORBIT) {
+                if(rocket.capsule instanceof ISatChip && destination.body != SolarSystem.Body.ORBIT) {
                     WorldServer targetWorld = DimensionManager.getWorld(targetDimensionId);
                     if(targetWorld == null) {
                         DimensionManager.initDimension(targetDimensionId);
                         targetWorld = DimensionManager.getWorld(targetDimensionId);
                     }
                     if(targetWorld != null) {
-                        Satellite.orbit(targetWorld, Satellite.getIDFromItem(rocket.capsule.part), satFreq, posX, posY, posZ);
+                        Satellite.orbit(targetWorld, Satellite.getIDFromStack(new ItemStack(rocket.capsule)), satFreq, posX, posY, posZ);
                     }
-                } else if(rocket.capsule.part == ModItemsSpace.rp_station_core_20) {
+                } else if(rocket.capsule == ModItemsSpace.rp_station_core_20) {
                     OrbitalStation.addStation(x, z, CelestialBody.getBody(world));
                     if(thrower instanceof EntityPlayer player) {
                         if(!player.capabilities.isCreativeMode && !ItemVOTVdrive.wasCopied(navDrive)) {
@@ -513,13 +514,13 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
 
                 if(station.getUnscaledProgress(0) > 0.2) {
                     if(decoupleTimer == 0) {
-                        AudioWrapper decouple = SpaceMain.proxy.getLoopedSound(HBMSpaceSoundHandler.rocketStage, SoundCategory.PLAYERS, (float)posX, (float)posY, (float)posZ, 0.5F, 250.0F, 0.9F + world.rand.nextFloat() * 0.2F, 40);
+                        AudioWrapper decouple = SpaceMain.proxy.getLoopedSound(HBMSpaceSoundHandler.rocketStage, SoundCategory.PLAYERS, (float)posX, (float)posY, (float)posZ, 0.5F, 250.0F, 0.9F + world.rand.nextFloat() * 0.2F, 24);
                         decouple.setDoesRepeat(false);
                         decouple.startSound();
                     }
 
                     if(decoupleTimer == 100 && getRocket().stages.size() > 1) {
-                        AudioWrapper decouple = SpaceMain.proxy.getLoopedSound(HBMSpaceSoundHandler.rocketStage, SoundCategory.PLAYERS, (float)posX, (float)posY, (float)posZ, 0.5F, 250.0F, 0.9F + world.rand.nextFloat() * 0.2F, 40);
+                        AudioWrapper decouple = SpaceMain.proxy.getLoopedSound(HBMSpaceSoundHandler.rocketStage, SoundCategory.PLAYERS, (float)posX, (float)posY, (float)posZ, 0.5F, 250.0F, 0.9F + world.rand.nextFloat() * 0.2F, 24);
                         decouple.setDoesRepeat(false);
                         decouple.startSound();
                     } else if(decoupleTimer > 100) {
@@ -558,11 +559,11 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
     }
 
     public boolean canRide() {
-        return getRocket().capsule.part.attributes[0] == ItemMissile.WarheadType.APOLLO;
+        return getRocket().capsule.attributes[0] == ItemMissile.WarheadType.APOLLO;
     }
 
     public boolean isReusable() {
-        return getRocket().capsule.part == ModItemsSpace.rp_pod_20;
+        return getRocket().capsule == ModItemsSpace.rp_pod_20;
     }
 
     public void recallPod(ItemVOTVdrive.Destination destination) {
@@ -573,9 +574,11 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
 
     @Override
     public void updatePassenger(Entity passenger) {
-        double length = getMountedYOffset() + passenger.getYOffset();
+        double offset = lastState == RocketState.TRANSFER ? 1D : 0;
+        double offsetY = lastState == RocketState.TRANSFER ? 1.62D : 0;
+        double length = getMountedYOffset() + passenger.getYOffset() + offset;
         Vec3d target = BobMathUtil.getDirectionFromAxisAngle(rotationPitch - 90.0F, 180.0F - rotationYaw, length);
-        passenger.setPosition(posX + target.x, posY + target.y, posZ + target.z);
+        passenger.setPosition(posX + target.x, posY + target.y - offsetY, posZ + target.z);
     }
 
     @Override
@@ -627,7 +630,7 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
             if(isEntityInvulnerable(source)) {
                 return false;
             } else if(getControllingPassenger() == null && source.getTrueSource() instanceof EntityPlayer player) {
-                if((getRocket().stages.isEmpty() && getRocket().capsule.part != ModItemsSpace.rp_pod_20) || getState() == RocketState.TIPPING) {
+                if((getRocket().stages.isEmpty() && getRocket().capsule != ModItemsSpace.rp_pod_20) || getState() == RocketState.TIPPING) {
                     dropNDie(source);
                 } else {
                     ItemStack stack = player.getHeldItemMainhand();
@@ -646,8 +649,8 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
         RocketStruct rocket = getRocket();
         ItemStack stack = ItemStack.EMPTY;
         if(rocket.stages.isEmpty()) {
-            if(rocket.capsule != null && rocket.capsule.part != null) {
-                stack = new ItemStack(rocket.capsule.part);
+            if(rocket.capsule != null && rocket.capsule != null) {
+                stack = new ItemStack(rocket.capsule);
             }
         } else {
             stack = ItemCustomRocket.build(rocket, true);
@@ -705,7 +708,7 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
                 ParticleUtil.spawnGasFlame(world, x, y, z + 0.5D, 0.0D, -1.0D, 0.0D);
                 ParticleUtil.spawnGasFlame(world, x, y, z - 0.5D, 0.0D, -1.0D, 0.0D);
             } else {
-                double r = rocket.capsule.part.bottom.radius * 0.5D;
+                double r = rocket.capsule.bottom.radius * 0.5D;
                 ParticleUtil.spawnGasFlame(world, x + r, y, z + r, 0.25D, -0.75D, 0.25D);
                 ParticleUtil.spawnGasFlame(world, x - r, y, z + r, -0.25D, -0.75D, 0.25D);
                 ParticleUtil.spawnGasFlame(world, x + r, y, z - r, 0.25D, -0.75D, -0.25D);
@@ -737,8 +740,8 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
             int cluster = stage.getCluster();
             for(int c = 1; c < cluster; c++) {
                 float spin = (float) c / (float) (cluster - 1);
-                double ox = Math.cos(spin * Math.PI * 2) * stage.fuselage.part.bottom.radius;
-                double oz = Math.sin(spin * Math.PI * 2) * stage.fuselage.part.bottom.radius;
+                double ox = Math.cos(spin * Math.PI * 2) * stage.fuselage.bottom.radius;
+                double oz = Math.sin(spin * Math.PI * 2) * stage.fuselage.bottom.radius;
                 spawnControlWithOffset(ox, 0.0D, oz);
             }
         }
@@ -746,7 +749,8 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
 
     public RocketStruct getRocket() {
         RocketStruct rocket = new RocketStruct();
-        rocket.capsule = RocketPart.getPart(this.dataManager.get(DP_ROCKET_CAPSULE));
+        Item capItem = Item.getItemById(this.dataManager.get(DP_ROCKET_CAPSULE));
+        rocket.capsule = capItem instanceof ItemMissile ? (ItemMissile) capItem : null;
 
         int count = this.dataManager.get(DP_ROCKET_STAGECOUNT);
         for(int i = 0; i < count && i < RocketStruct.MAX_STAGES; i++) {
@@ -761,7 +765,7 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
     }
 
     public void setRocket(RocketStruct rocket) {
-        this.dataManager.set(DP_ROCKET_CAPSULE, RocketPart.getId(rocket.capsule));
+        this.dataManager.set(DP_ROCKET_CAPSULE, ItemMissile.getIdFromItem(rocket.capsule));
         int count = Math.min(rocket.stages.size(), RocketStruct.MAX_STAGES);
         this.dataManager.set(DP_ROCKET_STAGECOUNT, count);
         for(int i = 0; i < count; i++) {
@@ -897,7 +901,7 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
 
     @Override
     @SideOnly(Side.CLIENT)
-    public void printHook(RenderGameOverlayEvent.Pre event, World world, int x, int y, int z) {
+    public void printHook(RenderGameOverlayEvent.Pre event, World world, BlockPos pos) {
         RocketState state = getState();
         if(state == RocketState.LAUNCHING
                 || state == RocketState.LANDING
@@ -1006,12 +1010,13 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
     }
 
     @AutoRegister(name = "entity_rideable_rocket_dummy", trackingRange = 1000)
-    public static class EntityRideableRocketDummy extends Entity implements ILookOverlay {
+    public static class EntityRideableRocketDummy extends Entity implements ILookOverlay, IEntityAdditionalSpawnData {
 
         private static final DataParameter<Integer> DP_PARENT_ID =
                 EntityDataManager.createKey(EntityRideableRocketDummy.class, DataSerializers.VARINT);
 
         public EntityRideableRocket parent;
+        private int serverParentId = -1;
 
         public EntityRideableRocketDummy(World world) {
             super(world);
@@ -1035,13 +1040,42 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
             if(!world.isRemote) {
                 if(parent == null || parent.isDead) {
                     setDead();
+                } else if(!this.dataManager.get(DP_PARENT_ID).equals(parent.getEntityId())) {
+                    this.dataManager.set(DP_PARENT_ID, parent.getEntityId());
                 }
             } else if(parent == null) {
-                Entity entity = world.getEntityByID(this.dataManager.get(DP_PARENT_ID));
-                if(entity instanceof EntityRideableRocket) {
-                    parent = (EntityRideableRocket) entity;
+                int id = this.serverParentId;
+
+                try {
+                    if (id == -1) {
+                        id = this.dataManager.get(DP_PARENT_ID);
+                    }
+                } catch (ClassCastException e) {
+                }
+
+                if(id > 0) {
+                    Entity entity = world.getEntityByID(id);
+                    if(entity instanceof EntityRideableRocket) {
+                        parent = (EntityRideableRocket) entity;
+                        return;
+                    }
+                }
+                // Th3_Sl1ze: idk why, but restarting the game makes dummy part unable to retrieve it's parent via id in singleplayer. probably the same is applied to restarting dedicated server.
+                for(EntityRideableRocket rocket : world.getEntitiesWithinAABB(EntityRideableRocket.class, this.getEntityBoundingBox().grow(8.0D))) {
+                    parent = rocket;
+                    break;
                 }
             }
+        }
+
+        @Override
+        public void writeSpawnData(ByteBuf buffer) {
+            buffer.writeInt(this.parent != null ? this.parent.getEntityId() : -1);
+        }
+
+        @Override
+        public void readSpawnData(ByteBuf additionalData) {
+            this.serverParentId = additionalData.readInt();
         }
 
         @Override
@@ -1055,9 +1089,9 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
 
         @Override
         @SideOnly(Side.CLIENT)
-        public void printHook(RenderGameOverlayEvent.Pre event, World world, int x, int y, int z) {
+        public void printHook(RenderGameOverlayEvent.Pre event, World world, BlockPos pos) {
             if(parent == null) return;
-            parent.printHook(event, world, x, y, z);
+            parent.printHook(event, world, pos);
         }
 
         @Override
@@ -1132,7 +1166,6 @@ public class EntityRideableRocket extends EntityMissileBaseNT implements ILookOv
         return entity instanceof EntityPlayer ? (EntityPlayer) entity : null;
     }
 
-    @Override // dummy method to satisfy IBufPacketReceiver
     public void networkPackNT(int range) {
     }
 }

@@ -3,8 +3,12 @@ package com.hbmspace.blocks.machine;
 import com.hbm.blocks.ILookOverlay;
 import com.hbm.lib.ForgeDirection;
 import com.hbm.tileentity.TileEntityProxyCombo;
+import com.hbm.util.BobMathUtil;
 import com.hbm.util.I18nUtil;
+import com.hbmspace.api.tile.IVacuumOptimised;
 import com.hbmspace.blocks.BlockDummyableSpace;
+import com.hbmspace.dim.CelestialBody;
+import com.hbmspace.dim.trait.CBT_Atmosphere;
 import com.hbmspace.tileentity.machine.TileEntityRadiator;
 import net.minecraft.block.material.Material;
 import net.minecraft.tileentity.TileEntity;
@@ -61,25 +65,24 @@ public class MachineRadiator extends BlockDummyableSpace implements ILookOverlay
     }
 
     @Override
-    public void printHook(RenderGameOverlayEvent.Pre event, World world, int x, int y, int z) {
-        int[] pos = this.findCore(world, x, y, z);
+    public void printHook(RenderGameOverlayEvent.Pre event, World world, BlockPos pos) {
+        int[] posC = this.findCore(world, pos.getX(), pos.getY(), pos.getZ());
 
-        if(pos == null)
+        if(posC == null)
             return;
 
-        TileEntity te = world.getTileEntity(new BlockPos(pos[0], pos[1], pos[2]));
+        TileEntity te = world.getTileEntity(new BlockPos(posC[0], posC[1], posC[2]));
 
         if(!(te instanceof TileEntityRadiator tower))
             return;
 
         List<String> text = new ArrayList<>();
-        // TODO
-        /*if(!tower.vacuumOptimised) {
+        if(!((IVacuumOptimised) tower).isVacuumOptimised()) {
             CBT_Atmosphere atmosphere = CelestialBody.getTrait(world, CBT_Atmosphere.class);
             if(CelestialBody.inOrbit(world) || atmosphere == null || atmosphere.getPressure() < 0.01) {
                 text.add("&[" + (BobMathUtil.getBlink() ? 0xff0000 : 0xffff00) + "&]! ! ! " + I18nUtil.resolveKey("atmosphere.noVacuum") + " ! ! !");
             }
-        }*/
+        }
 
         for(int i = 0; i < tower.tanks.length; i++)
             text.add((i < 1 ? (TextFormatting.GREEN + "-> ") : (TextFormatting.RED + "<- ")) + TextFormatting.RESET + tower.tanks[i].getTankType().getLocalizedName() + ": " + tower.tanks[i].getFill() + "/" + tower.tanks[i].getMaxFill() + "mB");

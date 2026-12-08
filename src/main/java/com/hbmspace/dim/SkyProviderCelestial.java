@@ -8,6 +8,10 @@ import com.hbmspace.dim.trait.*;
 import com.hbm.saveddata.satellites.Satellite;
 import com.hbm.saveddata.satellites.SatelliteSavedData;
 import com.hbm.util.BobMathUtil;
+import com.hbmspace.main.ModEventHandlerClient;
+import com.hbmspace.main.ResourceManagerSpace;
+import com.hbmspace.main.SpaceMain;
+import com.hbmspace.render.shader.OptifineCompat;
 import com.hbmspace.render.shader.ShaderSpace;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
@@ -18,7 +22,6 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraftforge.client.IRenderHandler;
-import org.lwjgl.opengl.ContextCapabilities;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GLContext;
@@ -43,10 +46,16 @@ public class SkyProviderCelestial extends IRenderHandler {
 	private static final ResourceLocation ringTexture = new ResourceLocation("hbm", "textures/misc/space/rings.png");
 	private static final ResourceLocation destroyedBody = new ResourceLocation("hbm", "textures/misc/space/destroyed.png");
 
+	private static final ResourceLocation thatmoShield = new ResourceLocation("hbm", "textures/particle/cens.png");
+
+	private static final ShaderSpace fleshShader = new ShaderSpace(new ResourceLocation("hbm", "shaders/fle.frag"));
+
 	private static final ResourceLocation noise = new ResourceLocation("hbm", "shaders/iChannel1.png");
 
 	protected static final ShaderSpace planetShader = new ShaderSpace(new ResourceLocation("hbm", "shaders/crescent.frag"));
 	protected static final ShaderSpace swarmShader = new ShaderSpace(new ResourceLocation("hbm", "shaders/swarm.vert"), new ResourceLocation("hbm", "shaders/swarm.frag"));
+
+	private static final ResourceLocation particleBase = new ResourceLocation("hbm", "textures/particle/particle_base.png");
 
 	private static final ResourceLocation[] citylights = new ResourceLocation[] {
 			new ResourceLocation("hbm", "textures/misc/space/citylights_0.png"),
@@ -55,30 +64,54 @@ public class SkyProviderCelestial extends IRenderHandler {
 			new ResourceLocation("hbm", "textures/misc/space/citylights_3.png"),
 	};
 
-	private static final ResourceLocation defaultMask = new ResourceLocation("hbm", "textures/misc/space/default_mask.png");
+	// of compat
+	private static final ShaderSpace celestialShader = new ShaderSpace(new ResourceLocation("hbm", "shaders/celestial.frag"));
 
-	public static boolean displayListsInitialized = false;
-	public static int skyVBO;
-	public static int sky2VBO;
+	private static final ResourceLocation defaultMask = new ResourceLocation("hbm", "textures/misc/space/default_mask.png");
 
 	private static boolean gl13;
 
+	private static float currentFov = 70;
+
 	public SkyProviderCelestial() {
-		if (!displayListsInitialized) {
-			initializeDisplayLists();
-		}
+		gl13 = GLContext.getCapabilities().OpenGL13;
 	}
 
-	private void initializeDisplayLists() {
-		ContextCapabilities contextcapabilities = GLContext.getCapabilities();
+	private static int skyDomeList = -1;
+	private static int skyDomeListInverted = -1;
 
-		Minecraft mc = Minecraft.getMinecraft();
-		skyVBO = mc.renderGlobal.glSkyList;
-		sky2VBO = mc.renderGlobal.glSkyList2;
+	private void drawSkyDome(Tessellator tessellator, BufferBuilder buffer, float height, boolean reverseX) {
+		int list = reverseX ? skyDomeListInverted : skyDomeList;
 
-		gl13 = contextcapabilities.OpenGL13;
+		if(list < 0) {
+			list = GLAllocation.generateDisplayLists(1);
+			GlStateManager.glNewList(list, GL11.GL_COMPILE);
+			buildSkyDome(tessellator, buffer, height, reverseX);
+			GlStateManager.glEndList();
 
-		displayListsInitialized = true;
+			if(reverseX) skyDomeListInverted = list;
+			else skyDomeList = list;
+		}
+
+		GlStateManager.callList(list);
+	}
+
+	private void buildSkyDome(Tessellator tessellator, BufferBuilder buffer, float height, boolean reverseX) {
+		buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION);
+
+		for(int x = -384; x <= 384; x += 64) {
+			for(int z = -384; z <= 384; z += 64) {
+				float x0 = reverseX ? x + 64 : x;
+				float x1 = reverseX ? x : x + 64;
+
+				buffer.pos(x0, height, z).endVertex();
+				buffer.pos(x1, height, z).endVertex();
+				buffer.pos(x1, height, z + 64).endVertex();
+				buffer.pos(x0, height, z + 64).endVertex();
+			}
+		}
+
+		tessellator.draw();
 	}
 
 	private static int lastBrightestPixel = 0;
@@ -98,7 +131,9 @@ public class SkyProviderCelestial extends IRenderHandler {
 
 			lastBrightestPixel = lightmapColors[255] + lightmapColors[250];
 		}
-		float fogIntensity = celestialProvider.fogDensity() * 30;
+		float fogIntensity = ModEventHandlerClient.lastFogDensity * 30;
+		currentFov = mc.entityRenderer.getFOVModifier(partialTicks, true);
+
 		CelestialBody body = CelestialBody.getBody(world);
 		CelestialBody sun = body.getStar();
 		CBT_Atmosphere atmosphere = body.getTrait(CBT_Atmosphere.class);
@@ -108,7 +143,7 @@ public class SkyProviderCelestial extends IRenderHandler {
 		float pressure = hasAtmosphere ? (float)atmosphere.getPressure() : 0.0F;
 		float visibility = hasAtmosphere ? MathHelper.clamp(2.0F - pressure, 0.1F, 1.0F) : 1.0F;
 
-		GlStateManager.disableTexture2D();
+		disableTexture2D();
 		Vec3d skyColor = world.getSkyColor(mc.getRenderViewEntity(), partialTicks);
 
 		float skyR = (float) skyColor.x;
@@ -129,6 +164,7 @@ public class SkyProviderCelestial extends IRenderHandler {
 			skyG = anaglyphColor[1];
 			skyB = anaglyphColor[2];
 		}
+		OptifineCompat.setSkyColor(new Vec3d(skyR, skyG, skyB));
 
 		float planetR = skyR;
 		float planetG = skyG;
@@ -147,7 +183,7 @@ public class SkyProviderCelestial extends IRenderHandler {
 		BufferBuilder bufferBuilder = tessellator.getBuffer();
 
 		GlStateManager.depthMask(false);
-		GlStateManager.enableFog();
+		enableFog();
 		GlStateManager.color(skyR, skyG, skyB);
 
 		// Set maximum sky fog distance to 12 chunks, works nicely with Celeritas/Distant Horizons
@@ -157,13 +193,14 @@ public class SkyProviderCelestial extends IRenderHandler {
 			GlStateManager.setFogStart(0.0F);
 			GlStateManager.setFogEnd(Math.min(12.0F, mc.gameSettings.renderDistanceChunks) * 16.0F);
 
-			GlStateManager.callList(skyVBO);
+			OptifineCompat.preSkyList();
+			drawSkyDome(tessellator, bufferBuilder, 16.0F, false);
 		}
 		RenderUtil.popAttrib();
 
-		GlStateManager.disableFog();
+		disableFog();
 		GlStateManager.disableAlpha();
-		GlStateManager.enableTexture2D();
+		enableTexture2D();
 
 		GlStateManager.enableBlend();
 		RenderHelper.disableStandardItemLighting();
@@ -185,10 +222,12 @@ public class SkyProviderCelestial extends IRenderHandler {
 		{
 			GlStateManager.rotate(body.axialTilt, 1.0F, 0.0F, 0.0F);
 			GlStateManager.rotate(-90.0F, 0.0F, 1.0F, 0.0F);
+			OptifineCompat.preCelestialRotate();
 			GlStateManager.rotate(solarAngle * 360.0F, 1.0F, 0.0F, 0.0F);
+			OptifineCompat.postCelestialRotate();
 
 			// Draw DIGAMMA STAR
-			renderDigamma(mc, solarAngle);
+			renderDigamma(world, mc, solarAngle);
 
 			GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
 
@@ -224,24 +263,126 @@ public class SkyProviderCelestial extends IRenderHandler {
 		}
 		GlStateManager.popMatrix();
 
+		render3DModel(partialTicks, world, mc);
+
+		// CBT_War projectiles
+		CBT_War war = body.getTrait(CBT_War.class);
+		if(war != null) {
+			for(int i = 0; i < war.getProjectiles().size(); i++) {
+				CBT_War.Projectile projectile = war.getProjectiles().get(i);
+				float thing = projectile.getFlashtime() + partialTicks;
+
+				if(projectile.getTravel() <= 0) {
+					float alpd = 1.0F - Math.min(1.0F, thing / 100);
+
+					GlStateManager.pushMatrix();
+					render3DModel(partialTicks, world, mc);
+					GlStateManager.translate(projectile.getTranslateX() + 70, projectile.getTranslateY(), projectile.getTranslateZ() + 50);
+					GlStateManager.scale(thing, thing, thing);
+					GlStateManager.rotate(90.0F, -10.0F, -1.0F, 50.0F);
+					GlStateManager.rotate(20.0F, 0.0F, -1.0F, 1.0F);
+					GlStateManager.color(1, 1, 1, alpd);
+					mc.getTextureManager().bindTexture(shockwaveTexture);
+					ResourceManagerSpace.plane.renderAll();
+					GlStateManager.popMatrix();
+
+					GlStateManager.pushMatrix();
+					GlStateManager.translate(projectile.getTranslateX() + 70, projectile.getTranslateY(), projectile.getTranslateZ() + 50);
+					GlStateManager.scale(thing * 0.4f, thing * 0.4f, thing * 0.4f);
+					GlStateManager.rotate(90.0F, -10.0F, -1.0F, 50.0F);
+					GlStateManager.rotate(20.0F, 0.0F, -1.0F, 1.0F);
+					GlStateManager.color(1, 1, 1, alpd);
+					mc.getTextureManager().bindTexture(thatmoShield);
+					ResourceManagerSpace.plane.renderAll();
+					GlStateManager.popMatrix();
+				}
+			}
+		}
+
+		// Meteors
+		Vec3d pos = mc.player.getPositionVector();
+		float rainStrength = world.getRainStrength(partialTicks);
+
+		for(WorldProviderCelestial.Meteor meteor : WorldProviderCelestial.meteors) {
+			GlStateManager.pushMatrix();
+
+			Vec3d offset = new Vec3d(meteor.posX - pos.x, meteor.posY - pos.y, meteor.posZ - pos.z);
+			double offsetLength = offset.length();
+			double distance = Math.min(mc.gameSettings.renderDistanceChunks * 16, offsetLength);
+			Vec3d offsetNormal = offsetLength >= 1.0E-4D ? offset.normalize() : offset;
+			Vec3d renderOffset = offsetNormal.scale(distance);
+
+			GlStateManager.translate(renderOffset.x, renderOffset.y, renderOffset.z);
+
+			double descent = 2017d - meteor.posY;
+			double quadratic = (-(descent * descent) + (1517 * descent)) / 41;
+			float scalar = (float) (quadratic / offsetLength);
+			GlStateManager.scale(scalar, scalar, scalar);
+
+			if(meteor.type == WorldProviderCelestial.MeteorType.SMOKE) {
+				GlStateManager.color(1, 0, 0, 1);
+				mc.getTextureManager().bindTexture(particleBase);
+				renderSmoke(meteor.age);
+			} else {
+				GlStateManager.color(1, 1, 1, 1);
+				mc.getTextureManager().bindTexture(shockFlareTexture);
+				renderGlow(1, 1, rainStrength);
+			}
+			GlStateManager.popMatrix();
+		}
+
+		// Rings
+		if(body.hasRings) {
+			GlStateManager.pushMatrix();
+			GlStateManager.rotate(body.axialTilt - body.ringTilt, 1.0F, 0.0F, 0.0F);
+			GlStateManager.translate(0, -100, 0);
+			GlStateManager.rotate(-90.0F, 0.0F, 1.0F, 0.0F);
+			renderRings(mc, body.ringColor, 200, visibility);
+			GlStateManager.popMatrix();
+		}
+
+		renderSpecialEffects(partialTicks, world, mc);
+
+		// Compromised flesh effect
+		CelestialBodyTrait.CBT_COMPROMISED compromised = body.getTrait(CelestialBodyTrait.CBT_COMPROMISED.class);
+		if(compromised != null && fleshShader.use()) {
+			GlStateManager.pushMatrix();
+			float time = ((float)world.getWorldTime() + partialTicks) * 0.2F;
+
+			GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+			GlStateManager.disableCull();
+
+			GlStateManager.scale(194.5, 70.5, 94.5);
+			GlStateManager.rotate(90, 0, 0, 1);
+
+			mc.getTextureManager().bindTexture(noise);
+			ResourceManagerSpace.sphere_v2.renderAll();
+
+			GlStateManager.rotate(-90.0F, 0, 1, 0);
+
+			fleshShader.setUniform1f("iTime", time * 0.05F);
+			fleshShader.setUniform1i("iChannel1", 0);
+			fleshShader.stop();
+
+			GlStateManager.enableCull();
+			GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
+			GlStateManager.popMatrix();
+		}
+
 		GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
 		GlStateManager.disableBlend();
 		GlStateManager.enableAlpha();
-		GlStateManager.enableFog();
+		enableFog();
 
-		GlStateManager.disableTexture2D();
+		disableTexture2D();
 		GlStateManager.color(0.0F, 0.0F, 0.0F);
 
-		Vec3d pos = mc.player.getPositionVector();
 		double heightAboveHorizon = pos.y - world.getHorizon();
 
 		if(heightAboveHorizon < 0.0D) {
 			GlStateManager.pushMatrix();
-			{
-				GlStateManager.translate(0.0F, 12.0F, 0.0F);
-
-				GlStateManager.callList(sky2VBO);
-			}
+			GlStateManager.translate(0.0F, 12.0F, 0.0F);
+			drawSkyDome(tessellator, bufferBuilder, -16.0F, true);
 			GlStateManager.popMatrix();
 
 			float f8 = 1.0F;
@@ -279,27 +420,29 @@ public class SkyProviderCelestial extends IRenderHandler {
 		}
 
 		GlStateManager.pushMatrix();
-		{
-			GlStateManager.translate(0.0F, -((float) (heightAboveHorizon - 16.0D)), 0.0F);
-
-			GlStateManager.callList(sky2VBO);
-		}
+		GlStateManager.translate(0.0F, -((float) (heightAboveHorizon - 16.0D)), 0.0F);
+		drawSkyDome(tessellator, bufferBuilder, -16.0F, true);
 		GlStateManager.popMatrix();
 
-		double sc = 1 / (pos.y / 1000);
-		double uvOffset = (pos.x / 1024) % 1;
-		GlStateManager.pushMatrix();
-		{
-			GlStateManager.enableTexture2D();
-			GlStateManager.disableAlpha();
-			GlStateManager.disableFog();
-			GlStateManager.enableBlend();
+		float curvatureAlpha = MathHelper.clamp(((float)pos.y - 200.0F) / 300.0F, 0.0F, 1.0F);
 
-			GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+		if(curvatureAlpha > 0.0F) {
+			double sc = 1 / (pos.y / 1000);
+			double uvOffset = (pos.x / 1024) % 1;
+			GlStateManager.pushMatrix();
+			enableTexture2D();
+			boolean ownProgram = OptifineCompat.shadersEnabled() && celestialShader.useUnchecked();
+			if(ownProgram) {
+				celestialShader.setUniform1i("bodyTex", 0);
+				celestialShader.setUniform1i("useTexture", 1);
+			}
+			GlStateManager.disableAlpha();
+			disableFog();
+			GlStateManager.enableBlend();
+			GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
 
 			float sunBrightness = world.getSunBrightness(partialTicks);
-
-			GlStateManager.color(sunBrightness, sunBrightness, sunBrightness, ((float)pos.y - 200.0F) / 300.0F);
+			GlStateManager.color(sunBrightness, sunBrightness, sunBrightness, curvatureAlpha);
 			mc.getTextureManager().bindTexture(body.texture);
 			GlStateManager.rotate(180, 1, 0, 0);
 
@@ -310,21 +453,26 @@ public class SkyProviderCelestial extends IRenderHandler {
 			bufferBuilder.pos(-115 * sc, 100.0D, 115 * sc).tex(0.0D + uvOffset, 1.0D).endVertex();
 			tessellator.draw();
 
-			GlStateManager.disableTexture2D();
+			OptifineCompat.useSkyTexturedProgram();
+			disableTexture2D();
 			GlStateManager.enableAlpha();
-			GlStateManager.enableFog();
+			enableFog();
 			GlStateManager.disableBlend();
-
-			GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
+			GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
+			GlStateManager.popMatrix();
 		}
-		GlStateManager.popMatrix();
 
 		GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
 		GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
 		GlStateManager.disableBlend();
 
-		GlStateManager.enableTexture2D();
+		enableTexture2D();
 		GlStateManager.depthMask(true);
+
+		if(!OptifineCompat.shadersEnabled()) {
+			GlStateManager.clear(GL11.GL_DEPTH_BUFFER_BIT);
+		}
+
 	}
 
 	protected void renderSunset(float partialTicks, WorldClient world, Minecraft mc, float solarAngle, float pressure, ResourceLocation surfaceTexture) {
@@ -337,7 +485,7 @@ public class SkyProviderCelestial extends IRenderHandler {
 			float[] anaglyphColor = mc.gameSettings.anaglyph ? applyAnaglyph(sunsetColor) : sunsetColor;
 			float sunsetDirection = MathHelper.sin(world.getCelestialAngleRadians(partialTicks)) < 0.0F ? 180.0F : 0.0F;
 
-			GlStateManager.disableTexture2D();
+			disableTexture2D();
 			GlStateManager.shadeModel(7425); // GL_SMOOTH
 
 			GlStateManager.pushMatrix();
@@ -364,7 +512,7 @@ public class SkyProviderCelestial extends IRenderHandler {
 			GlStateManager.popMatrix();
 
 			GlStateManager.shadeModel(7424); // GL_FLAT
-			GlStateManager.enableTexture2D();
+			enableTexture2D();
 
 			// charged dust
 			if(pressure < 0.05F) {
@@ -427,13 +575,13 @@ public class SkyProviderCelestial extends IRenderHandler {
 				GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
 
 				float starBrightnessAlpha = starBrightness * 0.6f;
-				GlStateManager.color(1.0F, 1.0F, 1.0F, starBrightnessAlpha);
+				GlStateManager.color(starBrightnessAlpha, starBrightnessAlpha, starBrightnessAlpha, 1.0F);
 
 				GlStateManager.rotate(-90.0F, 0.0F, 1.0F, 0.0F);
 
 				GlStateManager.rotate(celestialAngle * 360.0F, 1.0F, 0.0F, 0.0F);
 				GlStateManager.rotate(-90.0F, 1.0F, 0.0F, 0.0F);
-				GlStateManager.color(1.0F, 1.0F, 1.0F, starBrightnessAlpha);
+				GlStateManager.color(starBrightnessAlpha, starBrightnessAlpha, starBrightnessAlpha, 1.0F);
 
 				GlStateManager.rotate(90.0F, 1.0F, 0.0F, 0.0F);
 				GlStateManager.rotate(-90.0F, 0.0F, 0.0F, 1.0F);
@@ -477,59 +625,74 @@ public class SkyProviderCelestial extends IRenderHandler {
 			// AND WASH AWAY THE RAIN
 
 			ShaderSpace shader = sun.shader;
-			double shaderSize = sunSize * sun.shaderScale;
 
-			GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+			if(shader.use()) {
+				double shaderSize = sunSize * sun.shaderScale;
 
-			shader.use();
+				GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
 
-			float time = ((float)world.getWorldTime() + partialTicks) / 20.0F;
+				float time = ((float)world.getWorldTime() + partialTicks) / 20.0F;
 
-			mc.getTextureManager().bindTexture(noise);
-			GlStateManager.pushMatrix();
+				mc.getTextureManager().bindTexture(noise);
+				GlStateManager.pushMatrix();
 
-			// Fix orbital plane
-			GlStateManager.rotate(-90.0F, 0, 1, 0);
-			shader.setUniform1f("iTime", time);
-			shader.setUniform1i("iChannel1", 0);
+				// Fix orbital plane
+				GlStateManager.rotate(-90.0F, 0, 1, 0);
+				shader.setUniform1f("iTime", time);
+				shader.setUniform1i("iChannel1", 0);
 
-			bufferBuilder.begin(7, DefaultVertexFormats.POSITION_TEX);
-			bufferBuilder.pos(-shaderSize, 100.0D, -shaderSize).tex(0.0D, 0.0D).endVertex();
-			bufferBuilder.pos(shaderSize, 100.0D, -shaderSize).tex(1.0D, 0.0D).endVertex();
-			bufferBuilder.pos(shaderSize, 100.0D, shaderSize).tex(1.0D, 1.0D).endVertex();
-			bufferBuilder.pos(-shaderSize, 100.0D, shaderSize).tex(0.0D, 1.0D).endVertex();
-			tessellator.draw();
+				bufferBuilder.begin(7, DefaultVertexFormats.POSITION_TEX);
+				bufferBuilder.pos(-shaderSize, 100.0D, -shaderSize).tex(0.0D, 0.0D).endVertex();
+				bufferBuilder.pos(shaderSize, 100.0D, -shaderSize).tex(1.0D, 0.0D).endVertex();
+				bufferBuilder.pos(shaderSize, 100.0D, shaderSize).tex(1.0D, 1.0D).endVertex();
+				bufferBuilder.pos(-shaderSize, 100.0D, shaderSize).tex(0.0D, 1.0D).endVertex();
+				tessellator.draw();
 
-			shader.stop();
+				shader.stop();
 
-			GlStateManager.popMatrix();
-			GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
+				GlStateManager.popMatrix();
+				GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
+			}
 		} else {
-			// Some blanking to conceal the stars
-			GlStateManager.disableTexture2D();
-			GlStateManager.color(0.0F, 0.0F, 0.0F, 1.0F);
+			boolean occludeSwarm = swarmCount > 0 && !OptifineCompat.shadersEnabled();
 
-			bufferBuilder.begin(7, DefaultVertexFormats.POSITION);
-			bufferBuilder.pos(-sunSize, 99.9D, -sunSize).endVertex();
-			bufferBuilder.pos(sunSize, 99.9D, -sunSize).endVertex();
-			bufferBuilder.pos(sunSize, 99.9D, sunSize).endVertex();
-			bufferBuilder.pos(-sunSize, 99.9D, sunSize).endVertex();
-			tessellator.draw();
+			// Some blanking to conceal the stars. An untextured draw in the sky stage goes to
+			// gbuffers_skybasic, which paints its own atmosphere over the quad instead of our black,
+			// so under shaders this adds a bright square the size of the sun texture.
+			if(!OptifineCompat.shadersEnabled()) {
+				disableTexture2D();
+				GlStateManager.color(0.0F, 0.0F, 0.0F, 1.0F);
 
-			// Draw the sun to the depth buffer to block swarm members that are behind
-			GlStateManager.depthMask(true);
-			GlStateManager.color(0.0F, 0.0F, 0.0F, 0.0F);
+				bufferBuilder.begin(7, DefaultVertexFormats.POSITION);
+				bufferBuilder.pos(-sunSize, 99.9D, -sunSize).endVertex();
+				bufferBuilder.pos(sunSize, 99.9D, -sunSize).endVertex();
+				bufferBuilder.pos(sunSize, 99.9D, sunSize).endVertex();
+				bufferBuilder.pos(-sunSize, 99.9D, sunSize).endVertex();
+				tessellator.draw();
+			}
 
-			bufferBuilder.begin(7, DefaultVertexFormats.POSITION_TEX);
-			bufferBuilder.pos(-sunSize * 0.25D, 100.1D, -sunSize * 0.25D).tex(0.0D, 0.0D).endVertex();
-			bufferBuilder.pos(sunSize * 0.25D, 100.1D, -sunSize * 0.25D).tex(1.0D, 0.0D).endVertex();
-			bufferBuilder.pos(sunSize * 0.25D, 100.1D, sunSize * 0.25D).tex(1.0D, 1.0D).endVertex();
-			bufferBuilder.pos(-sunSize * 0.25D, 100.1D, sunSize * 0.25D).tex(0.0D, 1.0D).endVertex();
-			tessellator.draw();
+			// Draw the sun to the depth buffer to block swarm members that are behind.
+			// Under shaders this would mark sky pixels as solid geometry for the deferred pass.
+			if(occludeSwarm) {
+				GlStateManager.depthMask(true);
+				GlStateManager.color(0.0F, 0.0F, 0.0F, 0.0F);
 
-			GlStateManager.depthMask(false);
+				bufferBuilder.begin(7, DefaultVertexFormats.POSITION_TEX);
+				bufferBuilder.pos(-sunSize * 0.25D, 100.1D, -sunSize * 0.25D).tex(0.0D, 0.0D).endVertex();
+				bufferBuilder.pos(sunSize * 0.25D, 100.1D, -sunSize * 0.25D).tex(1.0D, 0.0D).endVertex();
+				bufferBuilder.pos(sunSize * 0.25D, 100.1D, sunSize * 0.25D).tex(1.0D, 1.0D).endVertex();
+				bufferBuilder.pos(-sunSize * 0.25D, 100.1D, sunSize * 0.25D).tex(0.0D, 1.0D).endVertex();
+				tessellator.draw();
 
-			GlStateManager.enableTexture2D();
+				GlStateManager.depthMask(false);
+			}
+
+			enableTexture2D();
+			boolean ownProgram = OptifineCompat.shadersEnabled() && celestialShader.useUnchecked();
+			if(ownProgram) {
+				celestialShader.setUniform1i("bodyTex", 0);
+				celestialShader.setUniform1i("useTexture", 1);
+			}
 			GlStateManager.color(1.0F, 1.0F, 1.0F, visibility);
 
 			mc.getTextureManager().bindTexture(SolarSystem.kerbol.texture);
@@ -538,7 +701,7 @@ public class SkyProviderCelestial extends IRenderHandler {
 					? celestial.getSunColor()
 					: new float[] { 1.0F, 1.0F, 1.0F };
 
-			GlStateManager.color(sunColor[0], sunColor[1], sunColor[2], visibility);
+			GlStateManager.color(sunColor[0] * visibility, sunColor[1] * visibility, sunColor[2] * visibility, 1.0F);
 			bufferBuilder.begin(7, DefaultVertexFormats.POSITION_TEX);
 			bufferBuilder.pos(-sunSize, 100.0D, -sunSize).tex(0.0D, 0.0D).endVertex();
 			bufferBuilder.pos(sunSize, 100.0D, -sunSize).tex(1.0D, 0.0D).endVertex();
@@ -547,7 +710,8 @@ public class SkyProviderCelestial extends IRenderHandler {
 			tessellator.draw();
 
 			// Draw a big ol' spiky flare! Less so when there is an atmosphere
-			GlStateManager.color(sunColor[0], sunColor[1], sunColor[2], 1 - MathHelper.clamp(pressure, 0.0F, 1.0F) * 0.75F);
+			float flareFade = 1 - MathHelper.clamp(pressure, 0.0F, 1.0F) * 0.75F;
+			GlStateManager.color(sunColor[0] * flareFade, sunColor[1] * flareFade, sunColor[2] * flareFade, 1.0F);
 			mc.getTextureManager().bindTexture(flareTexture);
 
 			bufferBuilder.begin(7, DefaultVertexFormats.POSITION_TEX);
@@ -559,28 +723,27 @@ public class SkyProviderCelestial extends IRenderHandler {
 
 			// Draw the swarm members with depth occlusion
 			// We do this last so we can render transparency against the sun
-			renderSwarm(partialTicks, world, mc, sunSize * 0.5, swarmCount);
+			if(occludeSwarm) {
+				renderSwarm(partialTicks, world, mc, sunSize * 0.5, swarmCount);
+			}
 
-			// Clear and disable the depth buffer once again, buffer has to be writable to clear it
-			GlStateManager.depthMask(true);
-			GlStateManager.clear(256); // GL_DEPTH_BUFFER_BIT
 			GlStateManager.depthMask(false);
+			if(ownProgram) celestialShader.stop();
 		}
 	}
 
 	private void renderSwarm(float partialTicks, WorldClient world, Minecraft mc, double swarmRadius, int swarmCount) {
+		if(swarmCount <= 0 || !swarmShader.use()) return;
 		Tessellator tessellator = Tessellator.getInstance();
 		BufferBuilder bufferbuilder = tessellator.getBuffer();
 
 		// bloodseeking, parasitic, ecstatically tracing decay
 		// thriving in the glow that death emits, the warm perfume it radiates
 
-		swarmShader.use();
-
 		// swarm members render as pixels, which can vary based on screen resolution
 		// because of this, we make the pixels more transparent based on their apparent size, which varies by a fair few factors
 		// this isn't a foolproof solution, analyzing the projection matrices would be best, but it works for now.
-		float swarmScreenSize = (float)((mc.displayHeight / mc.gameSettings.fovSetting) * swarmRadius * 0.002);
+		float swarmScreenSize = (float)((mc.displayHeight / currentFov) * swarmRadius * 0.002);
 		float time = ((float)world.getWorldTime() + partialTicks) / 800.0F;
 
 		swarmShader.setUniform1f("iTime", time);
@@ -663,72 +826,91 @@ public class SkyProviderCelestial extends IRenderHandler {
 		BufferBuilder bufferBuilder = tessellator.getBuffer();
 		float blendDarken = 0.1F;
 
-		double transitionMinSize = 0.1D;
+		double transitionMinSize = 0.01D;
 		double transitionMaxSize = 0.5D;
 
+		// The pack's sky programs only know "sun" and "moon" and discard everything else, and
+		// gbuffers_textured lights our bodies like particles. Draw them with our own program instead,
+		// the sky stage runs with DRAWBUFFERS:0 so gl_FragColor only touches colortex0.
+		boolean ownProgram = OptifineCompat.shadersEnabled() && celestialShader.useUnchecked();
+		if(ownProgram) {
+			celestialShader.setUniform1i("bodyTex", 0);
+			celestialShader.setUniform1i("useTexture", 1);
+		}
+
+		CelestialBody localBody = CelestialBody.getBody(world);
+		AstroMetric moonMetric = null;
+
+		if(OptifineCompat.shadersEnabled()) {
+			for(AstroMetric metric : metrics) {
+				if(metric.body.parent != localBody) continue;
+				if(moonMetric == null || metric.apparentSize > moonMetric.apparentSize) moonMetric = metric;
+			}
+		}
+
 		for(AstroMetric metric : metrics) {
-			// Ignore self
-			if(metric.distance == 0)
-				continue;
+			if(metric.distance == 0) continue;
 
 			boolean orbitingThis = metric.body == orbiting;
 
 			double uvOffset = orbitingThis ? 1 - ((((double)world.getWorldTime() + partialTicks) / 1024) % 1) : 0;
 			float axialTilt = orbitingThis ? 0 : metric.body.axialTilt;
 
+
+			double size = MathHelper.clamp(metric.apparentSize, 0, maxSize);
+			boolean renderBody = size > transitionMinSize;
+
+			float pointAlpha = MathHelper.clamp((float) size * 100.0F, 0.0F, 1.0F)
+					* (1 - BobMathUtil.remap01_clamp((float) size, (float) transitionMinSize, (float) transitionMaxSize))
+					* visibility;
+			boolean renderPoint = size < transitionMaxSize && pointAlpha > 0.004F;
+
+			if (!renderBody && !renderPoint) continue;
+
 			GlStateManager.pushMatrix();
 			{
-				double size = MathHelper.clamp(metric.apparentSize, 0, maxSize);
-				boolean renderPoint = size < transitionMaxSize;
-				boolean renderBody = size > transitionMinSize;
 
 				GlStateManager.rotate((float)metric.angle, 1.0F, 0.0F, 0.0F);
 				GlStateManager.rotate((float)metric.inclination, 0.0F, 0.0F, 1.0F);
 				GlStateManager.rotate(axialTilt + 90.0F, 0.0F, 1.0F, 0.0F);
+				if(metric == moonMetric) OptifineCompat.setMoonPositionFromModelView();
 
 				if(renderBody) {
-					// Draw the back half of the ring (obscured by body)
+					// Back half of rings
 					if(metric.body.hasRings) {
 						GlStateManager.pushMatrix();
-						{
-							GlStateManager.color(metric.body.ringColor[0], metric.body.ringColor[1], metric.body.ringColor[2], visibility);
-							mc.getTextureManager().bindTexture(ringTexture);
+						GlStateManager.color(metric.body.ringColor[0], metric.body.ringColor[1], metric.body.ringColor[2], visibility);
+						mc.getTextureManager().bindTexture(ringTexture);
+						GlStateManager.disableCull();
 
-							GlStateManager.disableCull();
+						double ringSize = size * metric.body.ringSize;
+						GlStateManager.translate(0.0F, 100.0F, 0.0F);
+						GlStateManager.rotate((float)-metric.angle, 0, 0, 1);
+						GlStateManager.rotate(90.0F - metric.body.ringTilt, 1, 0, 0);
+						GlStateManager.rotate((float)metric.angle, 0, 1, 0);
 
-							double ringSize = size * metric.body.ringSize;
+						bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
+						bufferBuilder.pos(-ringSize, 0, -ringSize).tex(0, 0).endVertex();
+						bufferBuilder.pos(ringSize, 0, -ringSize).tex(1, 0).endVertex();
+						bufferBuilder.pos(ringSize, 0, 0).tex(1, 0.5).endVertex();
+						bufferBuilder.pos(-ringSize, 0, 0).tex(0, 0.5).endVertex();
+						tessellator.draw();
 
-							GlStateManager.translate(0.0F, 100.0F, 0.0F);
-							GlStateManager.rotate((float)-metric.angle, 0.0F, 0.0F, 1.0F);
-							GlStateManager.rotate(90.0F - metric.body.ringTilt, 1.0F, 0.0F, 0.0F);
-							GlStateManager.rotate((float)metric.angle, 0.0F, 1.0F, 0.0F);
-
-							bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-							bufferBuilder.pos(-ringSize, 0, -ringSize).tex(0.0D, 0.0D).endVertex();
-							bufferBuilder.pos(ringSize, 0, -ringSize).tex(1.0D, 0.0D).endVertex();
-							bufferBuilder.pos(ringSize, 0, 0).tex(1.0D, 0.5D).endVertex();
-							bufferBuilder.pos(-ringSize, 0, 0).tex(0.0D, 0.5D).endVertex();
-							tessellator.draw();
-
-							GlStateManager.enableCull();
-
-						}
+						GlStateManager.enableCull();
 						GlStateManager.popMatrix();
 					}
 
 					CBT_Destroyed d = metric.body.getTrait(CBT_Destroyed.class);
 
 					if(d != null) {
-						// Stop calling things "interp", that's a verb not a noun
-						double interpr = d.interp + size * 0.5;
+						double destroyedProgressClientInterpolation = d.destProgress + size * 0.5;
 
-						float alpd = (float) (1.0F - Math.min(1.0F, interpr / 100));
+						float alpha = (float) (1.0F - Math.min(1.0F, destroyedProgressClientInterpolation / 100));
 						Random random = new Random(12);
 
 						int numQuads = 30;
 						for (int i = 0; i < numQuads; i++) {
-							double radius = (random.nextDouble() * size) * d.interp;
-
+							double radius = (random.nextDouble() * size) * d.destProgress;
 							double randomTheta = random.nextDouble() * Math.PI * 2;
 							double randomPhi = random.nextDouble() * Math.PI;
 
@@ -738,140 +920,127 @@ public class SkyProviderCelestial extends IRenderHandler {
 
 							float randomRotation = random.nextFloat() * 360.0F;
 
-
 							double uMin = random.nextDouble();
 							double vMin = random.nextDouble();
 							double uMax = Math.min(uMin + (random.nextDouble() * 0.2), 1.0);
 							double vMax = Math.min(vMin + (random.nextDouble() * 0.2), 1.0);
 
 							GlStateManager.pushMatrix();
-							{
-								GlStateManager.translate(randomX * -0.05, randomY * 0.00, randomZ * -0.05);
+							GlStateManager.translate(randomX * -0.05, randomY * 0.00, randomZ * -0.05);
+							GlStateManager.rotate(randomRotation * d.destProgress * 0.05F, 0, 1, 0);
 
-								GlStateManager.rotate(randomRotation * d.interp * 0.05F, 0.0F, 1.0F, 0.0F);
+							mc.getTextureManager().bindTexture(metric.body.texture);
+							GlStateManager.color(1, 1, 1, 1);
 
-								mc.getTextureManager().bindTexture(metric.body.texture);
-								GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-
-								bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-								double qsize = size * random.nextDouble() * 0.1;
-								bufferBuilder.pos(-qsize, 100.0D, -qsize).tex(uMin, vMin).endVertex();
-								bufferBuilder.pos(qsize, 100.0D, -qsize).tex(uMax, vMin).endVertex();
-								bufferBuilder.pos(qsize, 100.0D, qsize).tex(uMax, vMax).endVertex();
-								bufferBuilder.pos(-qsize, 100.0D, qsize).tex(uMin, vMax).endVertex();
-
-								tessellator.draw();
-							}
+							bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
+							double qsize = size * random.nextDouble() * 0.1;
+							bufferBuilder.pos(-qsize, 100, -qsize).tex(uMin, vMin).endVertex();
+							bufferBuilder.pos(qsize, 100, -qsize).tex(uMax, vMin).endVertex();
+							bufferBuilder.pos(qsize, 100, qsize).tex(uMax, vMax).endVertex();
+							bufferBuilder.pos(-qsize, 100, qsize).tex(uMin, vMax).endVertex();
+							tessellator.draw();
 							GlStateManager.popMatrix();
 
 							GlStateManager.pushMatrix();
-							{
-								GlStateManager.translate(randomX * 0.04, randomY * 0.00, randomZ * 0.04);
+							GlStateManager.translate(randomX * 0.04, randomY * 0.00, randomZ * 0.04);
+							GlStateManager.rotate(randomRotation * d.destProgress * 0.05F, 0, 1, 0);
+							mc.getTextureManager().bindTexture(destroyedBody);
+							GlStateManager.color(1, 1, 1, 1);
 
-								GlStateManager.rotate(randomRotation * d.interp * 0.05F, 0.0F, 1.0F, 0.0F);
-								mc.getTextureManager().bindTexture(destroyedBody);
-								GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-
-								bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-								double qsize = size * random.nextDouble() * 0.07;
-								bufferBuilder.pos(-qsize, 100.0D, -qsize).tex(uMin, vMin).endVertex();
-								bufferBuilder.pos(qsize, 100.0D, -qsize).tex(uMax, vMin).endVertex();
-								bufferBuilder.pos(qsize, 100.0D, qsize).tex(uMax, vMax).endVertex();
-								bufferBuilder.pos(-qsize, 100.0D, qsize).tex(uMin, vMax).endVertex();
-
-								tessellator.draw();
-							}
+							bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
+							qsize = size * random.nextDouble() * 0.07;
+							bufferBuilder.pos(-qsize, 100, -qsize).tex(uMin, vMin).endVertex();
+							bufferBuilder.pos(qsize, 100, -qsize).tex(uMax, vMin).endVertex();
+							bufferBuilder.pos(qsize, 100, qsize).tex(uMax, vMax).endVertex();
+							bufferBuilder.pos(-qsize, 100, qsize).tex(uMin, vMax).endVertex();
+							tessellator.draw();
 							GlStateManager.popMatrix();
 						}
 
-
-						GlStateManager.color(1.0F, 1.0F, 1.0F, alpd);
+						GlStateManager.color(1.0F, 1.0F, 1.0F, alpha);
 						mc.getTextureManager().bindTexture(shockwaveTexture);
-						double interpe = (d.interp * 0.5) * size * 0.1;
+						double interpe = (d.destProgress * 0.5) * size * 0.1;
 						bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-						bufferBuilder.pos(-interpe, 100.0D, -interpe).tex(0.0D + uvOffset, 0.0D).endVertex();
-						bufferBuilder.pos(interpe, 100.0D, -interpe).tex(1.0D + uvOffset, 0.0D).endVertex();
-						bufferBuilder.pos(interpe, 100.0D, interpe).tex(1.0D + uvOffset, 1.0D).endVertex();
-						bufferBuilder.pos(-interpe, 100.0D, interpe).tex(0.0D + uvOffset, 1.0D).endVertex();
+						bufferBuilder.pos(-interpe, 100, -interpe).tex(0 + uvOffset, 0).endVertex();
+						bufferBuilder.pos(interpe, 100, -interpe).tex(1 + uvOffset, 0).endVertex();
+						bufferBuilder.pos(interpe, 100, interpe).tex(1 + uvOffset, 1).endVertex();
+						bufferBuilder.pos(-interpe, 100, interpe).tex(0 + uvOffset, 1).endVertex();
 						tessellator.draw();
 
-
-						GlStateManager.color(1.0F, 1.0F, 1.0F, alpd * 2);
+						GlStateManager.color(1.0F, 1.0F, 1.0F, alpha * 2);
 						mc.getTextureManager().bindTexture(shockFlareTexture);
-
-						interpr = size * 3;
+						destroyedProgressClientInterpolation = size * 3;
 						bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-						bufferBuilder.pos(-interpr, 100.0D, -interpr).tex(0.0D + uvOffset, 0.0D).endVertex();
-						bufferBuilder.pos(interpr, 100.0D, -interpr).tex(1.0D + uvOffset, 0.0D).endVertex();
-						bufferBuilder.pos(interpr, 100.0D, interpr).tex(1.0D + uvOffset, 1.0D).endVertex();
-						bufferBuilder.pos(-interpr, 100.0D, interpr).tex(0.0D + uvOffset, 1.0D).endVertex();
+						bufferBuilder.pos(-destroyedProgressClientInterpolation, 100, -destroyedProgressClientInterpolation).tex(0 + uvOffset, 0).endVertex();
+						bufferBuilder.pos(destroyedProgressClientInterpolation, 100, -destroyedProgressClientInterpolation).tex(1 + uvOffset, 0).endVertex();
+						bufferBuilder.pos(destroyedProgressClientInterpolation, 100, destroyedProgressClientInterpolation).tex(1 + uvOffset, 1).endVertex();
+						bufferBuilder.pos(-destroyedProgressClientInterpolation, 100, destroyedProgressClientInterpolation).tex(0 + uvOffset, 1).endVertex();
 						tessellator.draw();
 
 					} else {
+						renderAtmosphereGlow(tessellator, metric.body, size, visibility);
+
 						GlStateManager.disableBlend();
 						GlStateManager.color(1.0F, 1.0F, 1.0F, visibility);
 						mc.getTextureManager().bindTexture(metric.body.texture);
 
 						bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-						bufferBuilder.pos(-size, 100.0D, -size).tex(0.0D + uvOffset, 0.0D).endVertex();
-						bufferBuilder.pos(size, 100.0D, -size).tex(1.0D + uvOffset, 0.0D).endVertex();
-						bufferBuilder.pos(size, 100.0D, size).tex(1.0D + uvOffset, 1.0D).endVertex();
-						bufferBuilder.pos(-size, 100.0D, size).tex(0.0D + uvOffset, 1.0D).endVertex();
+						bufferBuilder.pos(-size, 100, -size).tex(0 + uvOffset, 0).endVertex();
+						bufferBuilder.pos(size, 100, -size).tex(1 + uvOffset, 0).endVertex();
+						bufferBuilder.pos(size, 100, size).tex(1 + uvOffset, 1).endVertex();
+						bufferBuilder.pos(-size, 100, size).tex(0 + uvOffset, 1).endVertex();
 						tessellator.draw();
 
-
+						// Phase shader + lights + impact code (kept from your old port but cleaned)
 						CBT_Impact impact = metric.body.getTrait(CBT_Impact.class);
 						CBT_Lights light = metric.body.getTrait(CBT_Lights.class);
 
 						double impactTime = impact != null ? (world.getTotalWorldTime() - impact.time) + partialTicks : 0;
 						int lightIntensity = light != null && impactTime < 40 ? light.getIntensity() : 0;
 
-						int blackoutInterval = 8;
-						int maxBlackouts = 5;
-
-						int activeBlackouts = Math.min((int)(impactTime / blackoutInterval), maxBlackouts);
+						int activeBlackouts = Math.min((int) (impactTime / 8), 5);
 
 						GlStateManager.enableBlend();
-						// Draw a shader on top to render celestial phase
 						GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
 
-						GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+						if (planetShader.useUnchecked()) {
+							planetShader.setUniform1f("phase", (float) -metric.phase);
+							planetShader.setUniform1f("offset", (float) uvOffset);
+							planetShader.setUniform1i("bodyTex", 0);
+							planetShader.setUniform1i("useBodyAlphaMask", 0);
+							planetShader.setUniform1i("lights", 0);
+							planetShader.setUniform1i("cityMask", 1);
+							planetShader.setUniform1i("blackouts", activeBlackouts);
 
-						planetShader.use();
-						planetShader.setUniform1f("phase", (float)-metric.phase);
-						planetShader.setUniform1f("offset", (float)uvOffset);
-						planetShader.setUniform1i("lights", 0);
-						planetShader.setUniform1i("cityMask", 1);
-						planetShader.setUniform1i("blackouts", activeBlackouts);
+							mc.getTextureManager().bindTexture(citylights[lightIntensity]);
+							if (gl13) {
+								GlStateManager.setActiveTexture(GL13.GL_TEXTURE1);
+								mc.getTextureManager().bindTexture(metric.body.cityMask != null ? metric.body.cityMask : defaultMask);
+								GlStateManager.setActiveTexture(GL13.GL_TEXTURE0);
+							}
 
-						mc.getTextureManager().bindTexture(citylights[lightIntensity]);
+							bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
+							bufferBuilder.pos(-size, 100, -size).tex(0, 0).endVertex();
+							bufferBuilder.pos(size, 100, -size).tex(1, 0).endVertex();
+							bufferBuilder.pos(size, 100, size).tex(1, 1).endVertex();
+							bufferBuilder.pos(-size, 100, size).tex(0, 1).endVertex();
+							tessellator.draw();
 
-						if(gl13) {
-							GL13.glActiveTexture(GL13.GL_TEXTURE1);
-							mc.renderEngine.bindTexture(metric.body.cityMask != null ? metric.body.cityMask : defaultMask);
-							GL13.glActiveTexture(GL13.GL_TEXTURE0);
+							if (gl13) {
+								GlStateManager.setActiveTexture(GL13.GL_TEXTURE1);
+								GlStateManager.bindTexture(mc.entityRenderer.lightmapTexture.getGlTextureId());
+								GlStateManager.setActiveTexture(GL13.GL_TEXTURE0);
+							}
+
+							if(!OptifineCompat.shadersEnabled()) enableTexture2D();
+
+							planetShader.stop();
 						}
-
-						bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-						bufferBuilder.pos(-size, 100.0D, -size).tex(0.0D, 0.0D).endVertex();
-						bufferBuilder.pos(size, 100.0D, -size).tex(1.0D, 0.0D).endVertex();
-						bufferBuilder.pos(size, 100.0D, size).tex(1.0D, 1.0D).endVertex();
-						bufferBuilder.pos(-size, 100.0D, size).tex(0.0D, 1.0D).endVertex();
-						tessellator.draw();
-
-						if(gl13) {
-							GL13.glActiveTexture(GL13.GL_TEXTURE1);
-							GlStateManager.bindTexture(mc.entityRenderer.lightmapTexture.getGlTextureId());
-							GL13.glActiveTexture(GL13.GL_TEXTURE0);
-						}
-
-						GlStateManager.enableTexture2D();
-
-						planetShader.stop();
 
 						GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
 
-						if(impact != null) {
+						// Impact rendering (lava, shockwave, flare) - kept from your old port
+						if (impact != null) {
 							double lavaAlpha = Math.min(impactTime * 0.1, 1.0);
 
 							double impactSize = (impactTime * 0.1) * size * 0.035;
@@ -879,8 +1048,8 @@ public class SkyProviderCelestial extends IRenderHandler {
 							double flareSize = size * 1.5;
 							double flareAlpha = 1.0 - Math.min(1.0, impactTime * 0.002);
 
-							if(lavaAlpha > 0) {
-								GlStateManager.color(1.0F, 1.0F, 1.0F, (float)lavaAlpha);
+							if (lavaAlpha > 0) {
+								GlStateManager.color(1.0F, 1.0F, 1.0F, (float) lavaAlpha);
 								mc.getTextureManager().bindTexture(impactTexture);
 
 								bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
@@ -897,8 +1066,8 @@ public class SkyProviderCelestial extends IRenderHandler {
 								GlStateManager.translate(-size * 0.5, 0, size * 0.4);
 
 								// impact shockwave, increases in size and fades out
-								if(impactAlpha > 0) {
-									GlStateManager.color(1.0F, 1.0F, 1.0F, (float)impactAlpha);
+								if (impactAlpha > 0) {
+									GlStateManager.color(1.0F, 1.0F, 1.0F, (float) impactAlpha);
 									mc.getTextureManager().bindTexture(shockwaveTexture);
 
 									bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
@@ -910,8 +1079,8 @@ public class SkyProviderCelestial extends IRenderHandler {
 								}
 
 								// impact flare, remains static in size and fades out
-								if(flareAlpha > 0) {
-									GlStateManager.color(1.0F, 1.0F, 1.0F, (float)flareAlpha);
+								if (flareAlpha > 0) {
+									GlStateManager.color(1.0F, 1.0F, 1.0F, (float) flareAlpha);
 									mc.getTextureManager().bindTexture(shockFlareTexture);
 
 									bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
@@ -927,10 +1096,14 @@ public class SkyProviderCelestial extends IRenderHandler {
 						}
 
 
-						GlStateManager.disableTexture2D();
-
 						// Draw another layer on top to blend with the atmosphere
-						GlStateManager.color((float)(planetTint.x - blendDarken), (float)(planetTint.y - blendDarken), (float)(planetTint.z - blendDarken), (1 - blendAmount * visibility));
+						if(ownProgram) {
+							celestialShader.setUniform1i("useTexture", 0);
+						} else {
+							disableTexture2D();
+						}
+
+						GlStateManager.color((float) (planetTint.x - blendDarken), (float) (planetTint.y - blendDarken), (float) (planetTint.z - blendDarken), (1 - blendAmount * visibility));
 
 						bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
 						bufferBuilder.pos(-size, 100.0D, -size).tex(0.0D, 0.0D).endVertex();
@@ -939,10 +1112,14 @@ public class SkyProviderCelestial extends IRenderHandler {
 						bufferBuilder.pos(-size, 100.0D, size).tex(0.0D, 1.0D).endVertex();
 						tessellator.draw();
 
-						GlStateManager.enableTexture2D();
+						if(ownProgram) {
+							celestialShader.setUniform1i("useTexture", 1);
+						} else {
+							enableTexture2D();
+						}
 					}
 
-					// Draw the front half of the ring (unobscured)
+					// Front half of rings
 					if(metric.body.hasRings) {
 						GlStateManager.color(metric.body.ringColor[0], metric.body.ringColor[1], metric.body.ringColor[2], visibility);
 						mc.getTextureManager().bindTexture(ringTexture);
@@ -968,44 +1145,256 @@ public class SkyProviderCelestial extends IRenderHandler {
 				}
 
 				if(renderPoint) {
-					float alpha = MathHelper.clamp((float)size * 100.0F, 0.0F, 1.0F);
-					alpha *= 1 - BobMathUtil.remap01_clamp((float)size, (float)transitionMinSize, (float)transitionMaxSize);
-					GlStateManager.color(metric.body.color[0], metric.body.color[1], metric.body.color[2], alpha * visibility);
+					GlStateManager.color(metric.body.color[0], metric.body.color[1], metric.body.color[2], pointAlpha * visibility);
 					mc.getTextureManager().bindTexture(planetTexture);
 
 					bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-					bufferBuilder.pos(-1.0D, 100.0D, -1.0D).tex(0.0D, 0.0D).endVertex();
-					bufferBuilder.pos(1.0D, 100.0D, -1.0D).tex(1.0D, 0.0D).endVertex();
-					bufferBuilder.pos(1.0D, 100.0D, 1.0D).tex(1.0D, 1.0D).endVertex();
-					bufferBuilder.pos(-1.0D, 100.0D, 1.0D).tex(0.0D, 1.0D).endVertex();
+					bufferBuilder.pos(-1, 100, -1).tex(0, 0).endVertex();
+					bufferBuilder.pos(1, 100, -1).tex(1, 0).endVertex();
+					bufferBuilder.pos(1, 100, 1).tex(1, 1).endVertex();
+					bufferBuilder.pos(-1, 100, 1).tex(0, 1).endVertex();
 					tessellator.draw();
 				}
 			}
 			GlStateManager.popMatrix();
 		}
+		if(ownProgram) celestialShader.stop();
 	}
 
-	protected void renderDigamma(Minecraft mc, float celestialAngle) {
+	protected void renderAtmosphereGlow(Tessellator tessellator, CelestialBody body, double size, float visibility) {
+		BufferBuilder buffer = tessellator.getBuffer();
+		float glowAlpha = getAtmosphereGlowAlpha(body) * visibility;
+		if(glowAlpha <= 0.001F) return;
+
+		boolean ownProgram = OptifineCompat.shadersEnabled();
+
+        Vec3d atmo = getBodyAtmosphereColor(body);
+		float r = MathHelper.clamp((float)atmo.x * 1.15F, 0.0F, 1.0F);
+		float g = MathHelper.clamp((float)atmo.y * 1.15F, 0.0F, 1.0F);
+		float b = MathHelper.clamp((float)atmo.z * 1.15F, 0.0F, 1.0F);
+
+		double innerSize = size * 0.98D;
+		double middleSize = size * 1.075D;
+		double outerSize = size * 1.15D * (1.0D + glowAlpha * 0.25D);
+
+		GlStateManager.enableBlend();
+		GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
+		if(ownProgram) celestialShader.setUniform1i("useTexture", 0);
+		else disableTexture2D();
+		GlStateManager.disableCull();
+		GlStateManager.shadeModel(GL11.GL_SMOOTH);
+
+		buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_COLOR);
+
+		// Top band
+		buffer.pos(-outerSize, 100.0D, -outerSize).color(r, g, b, 0.0F).endVertex();
+		buffer.pos(outerSize, 100.0D, -outerSize).color(r, g, b, 0.0F).endVertex();
+		buffer.pos(middleSize, 100.0D, -middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(-middleSize, 100.0D, -middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+
+		buffer.pos(-middleSize, 100.0D, -middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(middleSize, 100.0D, -middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(innerSize, 100.0D, -innerSize).color(r, g, b, glowAlpha).endVertex();
+		buffer.pos(-innerSize, 100.0D, -innerSize).color(r, g, b, glowAlpha).endVertex();
+
+		// Left band
+		buffer.pos(outerSize, 100.0D, -outerSize).color(r, g, b, 0.0F).endVertex();
+		buffer.pos(outerSize, 100.0D, outerSize).color(r, g, b, 0.0F).endVertex();
+		buffer.pos(middleSize, 100.0D, middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(middleSize, 100.0D, -middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+
+		buffer.pos(middleSize, 100.0D, -middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(middleSize, 100.0D, middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(innerSize, 100.0D, innerSize).color(r, g, b, glowAlpha).endVertex();
+		buffer.pos(innerSize, 100.0D, -innerSize).color(r, g, b, glowAlpha).endVertex();
+
+		// Bottom band
+		buffer.pos(outerSize, 100.0D, outerSize).color(r, g, b, 0.0F).endVertex();
+		buffer.pos(-outerSize, 100.0D, outerSize).color(r, g, b, 0.0F).endVertex();
+		buffer.pos(-middleSize, 100.0D, middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(middleSize, 100.0D, middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+
+		buffer.pos(middleSize, 100.0D, middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(-middleSize, 100.0D, middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(-innerSize, 100.0D, innerSize).color(r, g, b, glowAlpha).endVertex();
+		buffer.pos(innerSize, 100.0D, innerSize).color(r, g, b, glowAlpha).endVertex();
+
+		// Right band
+		buffer.pos(-outerSize, 100.0D, outerSize).color(r, g, b, 0.0F).endVertex();
+		buffer.pos(-outerSize, 100.0D, -outerSize).color(r, g, b, 0.0F).endVertex();
+		buffer.pos(-middleSize, 100.0D, -middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(-middleSize, 100.0D, middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+
+		buffer.pos(-middleSize, 100.0D, middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(-middleSize, 100.0D, -middleSize).color(r, g, b, glowAlpha / 2).endVertex();
+		buffer.pos(-innerSize, 100.0D, -innerSize).color(r, g, b, glowAlpha).endVertex();
+		buffer.pos(-innerSize, 100.0D, innerSize).color(r, g, b, glowAlpha).endVertex();
+
+		tessellator.draw();
+
+		GlStateManager.shadeModel(GL11.GL_FLAT);
+		GlStateManager.enableCull();
+		if(ownProgram) celestialShader.setUniform1i("useTexture", 1);
+		else enableTexture2D();
+		GlStateManager.tryBlendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
+	}
+
+	private float getAtmosphereGlowAlpha(CelestialBody body) {
+		if(body == null) return 0.0F;
+		if(body.gas != null) return 0.35F;
+
+		CBT_Atmosphere atmosphere = body.getTrait(CBT_Atmosphere.class);
+		if(atmosphere != null) {
+			float pressure = MathHelper.clamp((float)atmosphere.getPressure(), 0.0F, 3.0F);
+			if(pressure <= 0.02F) return 0.0F;
+			return MathHelper.clamp(0.08F + pressure * 0.16F, 0.08F, 0.5F);
+		}
+		return 0.0F;
+	}
+
+	private Vec3d getBodyAtmosphereColor(CelestialBody body) {
+		if(body == null) return new Vec3d(1.0D, 1.0D, 1.0D);
+		if(body.gas != null) return WorldProviderCelestial.getAtmosphereFluidColor(body.gas);
+
+		CBT_Atmosphere atmosphere = body.getTrait(CBT_Atmosphere.class);
+		if(atmosphere != null && !atmosphere.fluids.isEmpty()) {
+			double totalPressure = 0.0D;
+			double r = 0.0D, g = 0.0D, b = 0.0D;
+
+			for(CBT_Atmosphere.FluidEntry entry : atmosphere.fluids) {
+				if(entry == null || entry.fluid == null || entry.pressure <= 0.0D) continue;
+				Vec3d fluidColor = WorldProviderCelestial.getAtmosphereFluidColor(entry.fluid);
+				r += fluidColor.x * entry.pressure;
+				g += fluidColor.y * entry.pressure;
+				b += fluidColor.z * entry.pressure;
+				totalPressure += entry.pressure;
+			}
+
+			if(totalPressure > 0.0D) {
+				return new Vec3d(
+						MathHelper.clamp(r / totalPressure, 0.0D, 1.0D),
+						MathHelper.clamp(g / totalPressure, 0.0D, 1.0D),
+						MathHelper.clamp(b / totalPressure, 0.0D, 1.0D)
+				);
+			}
+		}
+		return new Vec3d(1.0D, 1.0D, 1.0D);
+	}
+
+	protected void renderRings(Minecraft mc, float[] ringColor, float ringSize, float visibility) {
+		Tessellator tessellator = Tessellator.getInstance();
+		BufferBuilder buffer = tessellator.getBuffer();
+
+		GlStateManager.color(ringColor[0], ringColor[1], ringColor[2], visibility);
+		mc.getTextureManager().bindTexture(ringTexture);
+
+		double offset = -20.0D;
+		buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
+		buffer.pos(offset, -ringSize, -ringSize).tex(0.0D, 0.0D).endVertex();
+		buffer.pos(offset, ringSize, -ringSize).tex(1.0D, 0.0D).endVertex();
+		buffer.pos(offset, ringSize, ringSize).tex(1.0D, 1.0D).endVertex();
+		buffer.pos(offset, -ringSize, ringSize).tex(0.0D, 1.0D).endVertex();
+		tessellator.draw();
+	}
+
+	public void renderSmoke(long age) {
+		GlStateManager.pushMatrix();
+		GlStateManager.enableBlend();
+
+		float f4 = 1.0F;
+		float f5 = 0.5F;
+		float f6 = 0.25F;
+		float dark = 1f - Math.min(((float)age / (100f * 0.35F)), 1f);
+
+		GlStateManager.rotate(180.0F - Minecraft.getMinecraft().getRenderManager().playerViewY, 0.0F, 1.0F, 0.0F);
+		GlStateManager.rotate(-Minecraft.getMinecraft().getRenderManager().playerViewX, 1.0F, 0.0F, 0.0F);
+		GlStateManager.color(0.6F * dark, 0.6F * dark, dark, 1F);
+
+		Tessellator tess = Tessellator.getInstance();
+		BufferBuilder buffer = tess.getBuffer();
+		buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
+		buffer.pos(0.0F - f5, 0.0F - f6, 0.0D).tex(1, 0).endVertex();
+		buffer.pos(f4 - f5, 0.0F - f6, 0.0D).tex(0, 0).endVertex();
+		buffer.pos(f4 - f5, f4 - f6, 0.0D).tex(0, 1).endVertex();
+		buffer.pos(0.0F - f5, f4 - f6, 0.0D).tex(1, 1).endVertex();
+		tess.draw();
+
+		GlStateManager.disableBlend();
+		GlStateManager.popMatrix();
+	}
+
+	public void renderGlow(double x, double y, float rainStrength) {
+		GlStateManager.pushMatrix();
+		GlStateManager.enableBlend();
+
+		float f4 = 1.0F;
+		float f5 = 0.5F;
+		float f6 = 0.25F;
+		double near = 0.51d * (Math.min(40000f, Math.max(0d, y - 35000d)) / 40000d);
+		double entry = near * (1d - rainStrength) + (1d - (Math.min(200d, Math.max(0d, x - 2017d)) / 200f));
+
+		GlStateManager.rotate(180.0F - Minecraft.getMinecraft().getRenderManager().playerViewY, 0.0F, 1.0F, 0.0F);
+		GlStateManager.rotate(-Minecraft.getMinecraft().getRenderManager().playerViewX, 1.0F, 0.0F, 0.0F);
+		GlStateManager.color((float)entry, (float)entry, (float)entry, (float)entry);
+
+		Tessellator tess = Tessellator.getInstance();
+		BufferBuilder buffer = tess.getBuffer();
+		buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
+		buffer.pos(0.0F - f5, 0.0F - f6, 0.0D).tex(1, 0).endVertex();
+		buffer.pos(f4 - f5, 0.0F - f6, 0.0D).tex(0, 0).endVertex();
+		buffer.pos(f4 - f5, f4 - f6, 0.0D).tex(0, 1).endVertex();
+		buffer.pos(0.0F - f5, f4 - f6, 0.0D).tex(1, 1).endVertex();
+		tess.draw();
+
+		GlStateManager.disableBlend();
+		GlStateManager.popMatrix();
+	}
+
+	protected void render3DModel(float partialTicks, WorldClient world, Minecraft mc) {}
+
+	protected void renderSpecialEffects(float partialTicks, WorldClient world, Minecraft mc) {}
+
+	protected void renderDigamma(WorldClient world, Minecraft mc, float solarAngle) {
 		Tessellator tessellator = Tessellator.getInstance();
 		BufferBuilder bufferBuilder = tessellator.getBuffer();
 
 		GlStateManager.pushMatrix();
 		{
+
+			double var12 = 1.0D + world.rand.nextFloat() * 0.5D;
+			double dist = 100.0D;
+
+			if(ModEventHandlerClient.renderLodeStar) {
+				GlStateManager.pushMatrix();
+				GlStateManager.rotate(-75.0F, 1.0F, 0.0F, 0.0F);
+				GlStateManager.rotate(10.0F, 0.0F, 1.0F, 0.0F);
+				mc.getTextureManager().bindTexture(lodeStar); // genu-ine bona-fide ass whooping
+
+				bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
+				bufferBuilder.pos(-var12, dist, -var12).tex(0.0D, 0.0D).endVertex();
+				bufferBuilder.pos(var12, dist, -var12).tex(0.0D, 1.0D).endVertex();
+				bufferBuilder.pos(var12, dist, var12).tex(1.0D, 1.0D).endVertex();
+				bufferBuilder.pos(-var12, dist, var12).tex(1.0D, 0.0D).endVertex();
+				tessellator.draw();
+
+				GlStateManager.popMatrix();
+			}
+
 			GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
 
-			float brightness = (float) Math.sin(celestialAngle * Math.PI);
+			float brightness = (float) Math.sin(solarAngle * Math.PI);
 			brightness *= brightness;
 			GlStateManager.color(brightness, brightness, brightness, brightness);
 			GlStateManager.rotate(-90.0F, 0.0F, 1.0F, 0.0F);
-			GlStateManager.rotate(celestialAngle * 360.0F, 1.0F, 0.0F, 0.0F);
+			GlStateManager.rotate(solarAngle * 360.0F, 1.0F, 0.0F, 0.0F);
 			GlStateManager.rotate(140.0F, 1.0F, 0.0F, 0.0F);
 			GlStateManager.rotate(-40.0F, 0.0F, 0.0F, 1.0F);
 
 			mc.getTextureManager().bindTexture(digammaStar);
 
 			double digamma = HbmLivingProps.getDigamma(Minecraft.getMinecraft().player);
-			double var12 = 1D + digamma * 0.25D;
-			double dist = 100D - digamma * 2.5D;
+			var12 = 1.0D + digamma * 0.25D;
+			dist = 100.0D - digamma * 2.5D;
 
 			bufferBuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
 			bufferBuilder.pos(-var12, dist, -var12).tex(0.0D, 0.0D).endVertex();
@@ -1013,6 +1402,7 @@ public class SkyProviderCelestial extends IRenderHandler {
 			bufferBuilder.pos(var12, dist, var12).tex(1.0D, 1.0D).endVertex();
 			bufferBuilder.pos(-var12, dist, var12).tex(1.0D, 0.0D).endVertex();
 			tessellator.draw();
+
 		}
 		GlStateManager.popMatrix();
 	}
@@ -1100,6 +1490,26 @@ public class SkyProviderCelestial extends IRenderHandler {
 
 		}
 		GlStateManager.popMatrix();
+	}
+
+	protected static void enableTexture2D() {
+		GlStateManager.enableTexture2D();
+		OptifineCompat.enableTexture2D();
+	}
+
+	protected static void disableTexture2D() {
+		GlStateManager.disableTexture2D();
+		OptifineCompat.disableTexture2D();
+	}
+
+	protected static void enableFog() {
+		GlStateManager.enableFog();
+		OptifineCompat.enableFog();
+	}
+
+	protected static void disableFog() {
+		GlStateManager.disableFog();
+		OptifineCompat.disableFog();
 	}
 
 }

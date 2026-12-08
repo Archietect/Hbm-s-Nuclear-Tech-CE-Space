@@ -1,7 +1,9 @@
 package com.hbmspace.main;
 
+import com.hbm.blocks.machine.BlockBeamBase;
 import com.hbm.packet.PacketDispatcher;
 import com.hbm.packet.toclient.PlayerInformPacketLegacy;
+import com.hbmspace.capability.HbmLivingPropsSpace;
 import com.hbmspace.inventory.recipes.tweakers.CraftingManagerTweaker;
 import com.hbmspace.util.AstronomyUtil;
 import com.hbm.util.ChatBuilder;
@@ -49,6 +51,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.event.AttachCapabilitiesEvent;
 import net.minecraftforge.event.RegistryEvent;
 import net.minecraftforge.event.entity.EntityMountEvent;
+import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.living.LivingFallEvent;
@@ -63,6 +66,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.eventhandler.Event;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+import net.minecraftforge.fml.common.gameevent.PlayerEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 
 import java.util.ArrayList;
@@ -90,9 +94,28 @@ public class ModEventHandler {
     }
 
     @SubscribeEvent
+    public static void onLivingAttack(LivingAttackEvent event) {
+        if ("inWall".equals(event.getSource().getDamageType()) && event.getEntityLiving().getRidingEntity() instanceof EntityRideableRocket) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
     public static void soundRegistering(RegistryEvent.Register<SoundEvent> evt) {
         for (SoundEvent e : HBMSpaceSoundHandler.ALL_SOUNDS) {
              evt.getRegistry().register(e);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if(event.player.world.getWorldInfo().getTerrainType() instanceof WorldTypeTeleport teleport) {
+            HbmLivingCapabilitySpace.IEntityHbmProps props = HbmLivingPropsSpace.getData(event.player);
+
+            if(!props.hasWarped()) {
+                teleport.onPlayerJoin(event.player);
+                props.setWarped(true);
+            }
         }
     }
 
@@ -141,7 +164,7 @@ public class ModEventHandler {
 
         Block block = world.getBlockState(pos).getBlock();
 
-        if(/*block == ModBlocksSpace.rubber_grass ||*/ block == ModBlocksSpace.rubber_silt) {
+        if(block == ModBlocksSpace.rubber_grass || block == ModBlocksSpace.rubber_silt) {
             world.setBlockState(pos, ModBlocksSpace.rubber_farmland.getDefaultState());
             world.playSound(null, pos, SoundEvents.ITEM_HOE_TILL, SoundCategory.BLOCKS, 1F, 1F);
             event.getCurrent().damageItem(1, event.getEntityPlayer());
@@ -153,17 +176,15 @@ public class ModEventHandler {
     public static void onBlockBreak(BlockEvent.BreakEvent event) {
         if(event.getPos().getY() > event.getWorld().provider.getHorizon()) {
             if(event.getState().getLightValue() > 10) {
-                // Placing blocks onto beams counts as a break, but doesn't reduce light count
-                // TODO
-                /*if(!(event.getState().getBlock() instanceof BlockBeamBase)) {
-                    CelestialBody body = CelestialBody.getBody(event.world);
+                if(!(event.getState().getBlock() instanceof BlockBeamBase)) {
+                    CelestialBody body = CelestialBody.getBody(event.getWorld());
                     CBT_Lights lights = body.getTrait(CBT_Lights.class);
 
                     if(lights == null) lights = new CBT_Lights();
                     lights.removeLight(event.getState().getBlock(), event.getPos().getX(), event.getPos().getY(), event.getPos().getZ());
 
                     body.modifyTraits(lights);
-                }*/
+                }
 
             }
         }
@@ -281,7 +302,7 @@ public class ModEventHandler {
                     // for those curious ppl: YES I KNOW ABOUT ACCESSTRANSFORMERS
                     // my gradle simply refuses to work with it and doesn't even try reading lines in the _at.cfg file
                     // mlbv: gradlew clean if it doesn't work
-                    world.provider.nether = true;
+                    world.provider.doesWaterVaporize = false;
                 }
             //}
         }
@@ -474,7 +495,7 @@ public class ModEventHandler {
             for(CelestialBody body : CelestialBody.getAllBodies()) {
                 List<CelestialBodyTrait> traits = new ArrayList<>(body.getTraits().values());
                 for (CelestialBodyTrait trait : traits) {
-                    trait.update(false);
+                    trait.update(false, body);
                 }
             }
 

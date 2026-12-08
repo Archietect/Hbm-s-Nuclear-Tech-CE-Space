@@ -50,7 +50,7 @@ import java.util.Objects;
 @AutoRegister
 public class TileEntityOrbitalStationLauncher extends TileEntityOrbStation implements ITickable, ISpaceGuiProvider, IControlReceiver, IFluidStandardReceiverMK2 {
 
-    public RocketStruct rocket;
+    public RocketStruct rocket = new RocketStruct();
 
     private OrbitalStation station;
     private EntityRideableRocket docked;
@@ -209,14 +209,14 @@ public class TileEntityOrbitalStationLauncher extends TileEntityOrbStation imple
         }
 
         SolarSystem.Body target = ItemVOTVdrive.getDestination(inventory.getStackInSlot(0)).body;
-        if(target == SolarSystem.Body.ORBIT && rocket.capsule.part != ModItemsSpace.rp_capsule_20 && rocket.capsule.part != ModItemsSpace.rp_station_core_20)
+        if(target == SolarSystem.Body.ORBIT && rocket.capsule != ModItemsSpace.rp_capsule_20 && rocket.capsule != ModItemsSpace.rp_station_core_20)
             return false;
 
         Target from = CelestialBody.getTarget(world, pos.getX(), pos.getZ());
         Target to = ItemVOTVdrive.getTarget(inventory.getStackInSlot(0), world);
 
-        if(!to.isValid && rocket.capsule.part != ModItemsSpace.rp_station_core_20) return false;
-        if(to.isValid && rocket.capsule.part == ModItemsSpace.rp_station_core_20) return false;
+        if(!to.isValid && rocket.capsule != ModItemsSpace.rp_station_core_20) return false;
+        if(to.isValid && rocket.capsule == ModItemsSpace.rp_station_core_20) return false;
 
         // Check if the stage can make the journey
         return rocket.hasSufficientFuel(from.body, to.body, from.inOrbit, to.inOrbit);
@@ -370,9 +370,6 @@ public class TileEntityOrbitalStationLauncher extends TileEntityOrbStation imple
     }
 
     @Override
-    public void receiveControl(NBTTagCompound data) { }
-
-    @Override
     public void receiveControl(EntityPlayerMP player, NBTTagCompound data) {
         if(data.getBoolean("launch")) {
             launch(player);
@@ -385,6 +382,7 @@ public class TileEntityOrbitalStationLauncher extends TileEntityOrbStation imple
     }
 
     @Override
+    @SideOnly(Side.CLIENT)
     public GuiScreen provideGUI(int ID, EntityPlayer player, World world, int x, int y, int z) {
         return new GUIOrbitalStationLauncher(player.inventory, this);
     }

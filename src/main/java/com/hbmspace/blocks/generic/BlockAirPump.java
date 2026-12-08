@@ -39,7 +39,7 @@ public class BlockAirPump extends BlockContainerBakeableSpace implements ILookOv
     public static final PropertyDirection FACING = BlockHorizontal.FACING;
 
     public BlockAirPump(Material m, String s) {
-        super(m, s, BlockBakeFrame.bottomTop("vent_chlorine_seal_side", "vent_chlorine_seal_top", "vent_chlorine_seal_side"));
+        super(m, s, BlockBakeFrame.sideTopBottom("vent_chlorine_seal_side", "vent_chlorine_seal_top", "vent_chlorine_seal_side"));
         this.setDefaultState(this.blockState.getBaseState().withProperty(FACING, EnumFacing.NORTH));
     }
 
@@ -69,9 +69,9 @@ public class BlockAirPump extends BlockContainerBakeableSpace implements ILookOv
     }
 
     @Override
-    public void printHook(RenderGameOverlayEvent.Pre event, World world, int x, int y, int z) {
+    public void printHook(RenderGameOverlayEvent.Pre event, World world, BlockPos pos) {
 
-        TileEntity tile = world.getTileEntity(new BlockPos(x, y, z));
+        TileEntity tile = world.getTileEntity(pos);
 
         if(!(tile instanceof TileEntityAirPump pump)) return;
 
